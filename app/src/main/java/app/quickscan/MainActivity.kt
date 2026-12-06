@@ -3,6 +3,8 @@ package app.quickscan
 import android.os.Bundle
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -33,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,12 +44,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            val dark = isSystemInDarkTheme()
-            val colors = if (dark) darkColorScheme(primary = Color(0xFF4FDDB8), secondaryContainer = Color(0xFF17483D))
-            else lightColorScheme(primary = Color(0xFF0B6B63), primaryContainer = Color(0xFFBDF0E1), secondaryContainer = Color(0xFFD5EFE8))
-            MaterialTheme(colorScheme = colors) { App(this) }
-        }
+        setContent { QuickScanTheme { App(this) } }
     }
 }
 
@@ -59,6 +57,9 @@ fun App(activity: ComponentActivity) {
     var scans by remember { mutableStateOf(emptyList<Scan>()) }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Scan?>(null) }
+    var folder by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var signing by remember { mutableStateOf(false) }
 
     fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     suspend fun reload() { scans = withContext(Dispatchers.IO) { store.list() } }
@@ -134,10 +135,6 @@ fun App(activity: ComponentActivity) {
         }
     }
 
-    val shown = scans.filter {
-        it.name.contains(query, ignoreCase = true) || it.text.contains(query, ignoreCase = true)
-    }
-
     if (scanning) {
         ScanFlow(activity, onCancel = { scanning = false }, onDone = { finishScan(it) })
         return
@@ -148,11 +145,57 @@ fun App(activity: ComponentActivity) {
     }
 
     val current = scans.firstOrNull { it.dir == selected?.dir }
+    val folders = scans.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
+
+    /** Rewrites a saved scan, then refreshes its text if the pages themselves changed. */
+    fun applyPages(scan: Scan, pages: List<File>, reread: Boolean) {
+        editing = false
+        signing = false
+        saving = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.rebuild(scan, pages) }
+                saving = false
+                reload()
+                if (reread) {
+                    withContext(Dispatchers.IO) { store.recognise(scan.dir, pages.map { Uri.fromFile(it) }) }
+                    reload()
+                }
+                withContext(Dispatchers.IO) { pages.forEach { it.delete() } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failedDrafts = emptyList()
+                failure = "Failed while updating the scan.\n${e.javaClass.simpleName}: ${e.message}"
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    if (current != null && editing) {
+        PageEditor(
+            activity = activity,
+            scan = current,
+            others = scans.filter { it.dir != current.dir },
+            onCancel = { editing = false },
+            onSave = { applyPages(current, it, reread = true) },
+        )
+        return
+    }
+    if (current != null && signing) {
+        SignScreen(current, onCancel = { signing = false }, onSave = { applyPages(current, it, reread = false) })
+        return
+    }
     if (current != null) {
         Detail(
             scan = current,
+            folders = folders,
             onBack = { selected = null },
             onExport = { send(current, it) },
+            onEditPages = { editing = true },
+            onSign = { signing = true },
+            onMove = { scope.launch { withContext(Dispatchers.IO) { store.move(current, it) }; reload() } },
             onRename = { scope.launch { withContext(Dispatchers.IO) { store.rename(current, it) }; reload() } },
             onSaveText = {
                 scope.launch {
@@ -172,63 +215,33 @@ fun App(activity: ComponentActivity) {
         return
     }
 
-    Scaffold(
-        topBar = { LargeTopAppBar(title = { Text("QuickScan", fontWeight = FontWeight.Bold) }) },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { scanning = true },
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("Scan") },
-            )
+    val activeFolder = folder?.takeIf { it in folders }
+    Home(
+        scans = scans.filter {
+            (activeFolder == null || it.folder == activeFolder) &&
+                (it.name.contains(query, ignoreCase = true) || it.text.contains(query, ignoreCase = true))
         },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search names and text") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                shape = RoundedCornerShape(28.dp),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-            if (shown.isEmpty()) {
-                Text(
-                    if (scans.isEmpty()) "No scans yet. Tap Scan." else "No matches.",
-                    Modifier.padding(24.dp),
-                )
-            }
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(shown, key = { it.dir.name }) { scan ->
-                    ElevatedCard(onClick = { selected = scan }, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val thumb by produceState<Bitmap?>(null, scan.dir) {
-                                value = withContext(Dispatchers.IO) { runCatching { renderPage(scan.pdf, 0, 180) }.getOrNull() }
-                            }
-                            Box(Modifier.size(56.dp, 72.dp)) {
-                                thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                            }
-                            Column(Modifier.padding(start = 12.dp)) {
-                                Text(scan.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text(scan.text.replace('\n', ' '), style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        total = scans.size,
+        folders = folders,
+        folder = activeFolder,
+        query = query,
+        onQuery = { query = it },
+        onFolder = { folder = it },
+        onOpen = { selected = it },
+        onScan = { scanning = true },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Detail(
     scan: Scan,
+    folders: List<String>,
     onBack: () -> Unit,
     onExport: (Format) -> Unit,
+    onEditPages: () -> Unit,
+    onSign: () -> Unit,
+    onMove: (String) -> Unit,
     onRename: (String) -> Unit,
     onSaveText: (String) -> Unit,
     onDelete: () -> Unit,
@@ -237,6 +250,7 @@ fun Detail(
     var exporting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
     var text by remember(scan.dir, scan.text) { mutableStateOf(scan.text) }
     val clipboard = LocalClipboardManager.current
     BackHandler(onBack = onBack)
@@ -260,8 +274,16 @@ fun Detail(
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
                 }
             }
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AssistChip(onClick = onEditPages, label = { Text("Edit pages") })
+                AssistChip(onClick = onSign, label = { Text("Sign") })
+                AssistChip(onClick = { moving = true }, label = { Text(scan.folder.ifBlank { "Add to folder" }) })
+            }
             if (tab == 0) {
-                PdfViewer(scan.pdf)
+                key(scan.stamp) { PdfViewer(scan.pdf) }
             } else {
                 Row(Modifier.padding(horizontal = 16.dp)) {
                     TextButton({ clipboard.setText(AnnotatedString(text)) }) { Text("Copy all") }
@@ -288,6 +310,23 @@ fun Detail(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    if (moving) {
+        var name by remember { mutableStateOf(scan.folder) }
+        AlertDialog(
+            onDismissRequest = { moving = false },
+            title = { Text("Folder") },
+            text = {
+                Column {
+                    OutlinedTextField(name, { name = it }, label = { Text("New or existing name") }, singleLine = true)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                        folders.forEach { FilterChip(name == it, { name = it }, { Text(it) }) }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ moving = false; onMove(name) }) { Text("Move") } },
+            dismissButton = { TextButton({ moving = false; onMove("") }) { Text("No folder") } },
+        )
     }
     if (renaming) {
         var name by remember { mutableStateOf(scan.name) }

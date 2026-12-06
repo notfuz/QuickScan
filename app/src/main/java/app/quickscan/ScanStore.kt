@@ -15,7 +15,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class Scan(val dir: File, val name: String, val text: String, val created: Long) {
+data class Scan(
+    val dir: File,
+    val name: String,
+    val text: String,
+    val created: Long,
+    val folder: String,
+    val stamp: Long,
+) {
     val pdf get() = File(dir, "scan.pdf")
 }
 
@@ -31,6 +38,8 @@ class ScanStore(private val context: Context) {
                 name = File(it, "name.txt").readTextOr("Scan"),
                 text = File(it, "text.txt").readTextOr(""),
                 created = it.name.toLongOrNull() ?: 0L,
+                folder = File(it, "folder.txt").readTextOr(""),
+                stamp = File(it, "scan.pdf").lastModified(),
             )
         }
         .sortedByDescending { it.created }
@@ -39,6 +48,29 @@ class ScanStore(private val context: Context) {
     fun save(pages: List<File>): File {
         val now = System.currentTimeMillis()
         val dir = File(root, now.toString()).apply { mkdirs() }
+        try {
+            writePdf(pages, File(dir, "scan.pdf"))
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(Date(now))
+            File(dir, "name.txt").writeText("Scan $stamp")
+        } catch (e: Throwable) {
+            dir.deleteRecursively()
+            throw e
+        }
+        return dir
+    }
+
+    /** Replaces a scan's pages. The old PDF stays in place unless the new one is complete. */
+    fun rebuild(scan: Scan, pages: List<File>) {
+        val temp = File(scan.dir, "scan.tmp")
+        try {
+            writePdf(pages, temp)
+            check(temp.renameTo(scan.pdf)) { "Could not replace the PDF" }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun writePdf(pages: List<File>, target: File) {
         val document = PdfDocument()
         try {
             pages.forEachIndexed { i, file ->
@@ -49,16 +81,10 @@ class ScanStore(private val context: Context) {
                 document.finishPage(page)
                 bitmap.recycle()
             }
-            File(dir, "scan.pdf").outputStream().use { document.writeTo(it) }
-            val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(Date(now))
-            File(dir, "name.txt").writeText("Scan $stamp")
-        } catch (e: Exception) {
-            dir.deleteRecursively()
-            throw e
+            target.outputStream().use { document.writeTo(it) }
         } finally {
             document.close()
         }
-        return dir
     }
 
     /** Runs on-device OCR over the page images and stores the result. */
@@ -77,6 +103,8 @@ class ScanStore(private val context: Context) {
     fun rename(scan: Scan, name: String) = File(scan.dir, "name.txt").writeText(name)
 
     fun saveText(scan: Scan, text: String) = File(scan.dir, "text.txt").writeText(text)
+
+    fun move(scan: Scan, folder: String) = File(scan.dir, "folder.txt").writeText(folder.trim())
 
     fun delete(scan: Scan) {
         scan.dir.deleteRecursively()

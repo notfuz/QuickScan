@@ -66,7 +66,7 @@ fun Review(drafts: List<Draft>, onChange: (List<Draft>) -> Unit, onAdd: () -> Un
                 }) { Text("Remove") }
                 TextButton(onAdd) { Text("Add page") }
             }
-            Button(onSave, Modifier.fillMaxWidth()) { Text("Save PDF") }
+            Button(onSave, Modifier.fillMaxWidth()) { Text("Done") }
         }
     }
 }

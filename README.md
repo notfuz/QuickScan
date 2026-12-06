@@ -12,6 +12,9 @@ A fast, private document scanner for Android. No ads, no accounts, no subscripti
 - **Filters:** Original, Enhance, Grey and B&W
 - **Text recognition (OCR):** on your phone; view, edit and copy the text (Latin alphabet)
 - **Library:** thumbnails, search by name or text, rename and delete
+- **Page tools:** reorder, remove, add and merge pages in saved scans
+- **Folders:** group and filter your documents
+- **Signatures:** draw once, then place on any page
 - **Viewer:** built-in PDF viewer with double-tap zoom
 - **Export:** PDF, JPG, PNG, TXT or Word (.docx)
 - Light and dark mode
@@ -49,7 +52,7 @@ You can also open the folder in Android Studio.
 Releases are built by GitHub Actions.
 
 1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` (once).
-2. Push a version tag such as `v1.2.1`.
+2. Push a version tag such as `v1.3.0`.
 
 The signed APK appears under Releases. Never commit the keystore or its password.
 
