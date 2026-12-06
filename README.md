@@ -1,62 +1,153 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" height="128" alt="QuickScan">
+
 # QuickScan
 
-A fast, private document scanner for Android. No ads, no accounts, no subscriptions.
+**A fast, private document scanner for Android.**
 
-**[Download the latest APK](https://github.com/notfuz/QuickScan/releases/latest)**
+No ads, no accounts, no subscriptions. Scan, read, convert and sign documents entirely on your phone.
+
+[![Latest Release](https://img.shields.io/github/v/release/notfuz/QuickScan?style=for-the-badge&color=5B4BE1&label=LATEST%20RELEASE)](../../releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/notfuz/QuickScan/build.yml?style=for-the-badge&label=BUILD)](../../actions/workflows/build.yml)
+[![GitHub Downloads](https://img.shields.io/github/downloads/notfuz/QuickScan/total?style=for-the-badge&color=2ea44f&label=DOWNLOADS)](../../releases)
+[![GitHub Stars](https://img.shields.io/github/stars/notfuz/QuickScan?style=for-the-badge&color=yellow)](../../stargazers)
+
+<br>
+
+*An independent, open scanner app built for speed and privacy.*
+
+</div>
+
+---
 
 ## Features
 
-- **Capture modes:** Single, Batch, ID Cards, Extract Text, To Word, Sign, Timestamp and Scan Code, with the last mode remembered
-- **Camera settings:** quality, torch (On/Off/Auto/Stay on), auto capture, grid, sound and spirit level
-- **Import:** scan photos already in your gallery
-- **Edit before saving:** drag the crop corners, correct camera angle, rotate and remove pages
-- **Filters:** Original, Enhance, Grey and B&W
-- **Text recognition (OCR):** on your phone; view, edit and copy the text (Latin alphabet)
-- **Library:** thumbnails, search by name or text, rename and delete
-- **Page tools:** reorder, remove, add and merge pages in saved scans
-- **Folders:** group and filter your documents
-- **Signatures:** draw once, then place on any page
-- **Viewer:** built-in PDF viewer with double-tap zoom
-- **Export:** PDF, JPG, PNG, TXT or Word (.docx)
-- Light and dark mode
+QuickScan covers the everyday scanning jobs without selling your attention or your data.
 
-## Install
+| Feature | Description |
+|:---|:---|
+| **Capture modes** | Single, Batch, ID Cards, Extract Text, To Word, Sign, Timestamp and Scan Code. The last mode you used is remembered. |
+| **Edge detection** | Finds the page automatically, corrects camera angle and lets you drag the corners before saving. |
+| **Filters** | Original, Enhance, Grey and Black and White. |
+| **Text recognition** | On-device OCR. View, edit and copy the text of any scan (Latin alphabet). |
+| **Library** | Recents, folders, search by name or text, and multi-select to share, move or delete. |
+| **Page tools** | Reorder, remove and add pages, and merge scans together. |
+| **Signatures** | Draw once, then place and resize it on any page. |
+| **Export** | PDF, JPG, PNG, plain text and Word (.docx) through the share menu. |
+| **Import** | Bring in images and PDFs from your gallery or files. |
+| **Light and dark mode** | Follows your system setting. |
 
-1. Open the [latest release](https://github.com/notfuz/QuickScan/releases/latest) on your phone.
+---
+
+## Capture Modes
+
+| Mode | What it does |
+|:---|:---|
+| **Single** | One page, straight to review. |
+| **Batch** | Keep shooting pages, then review them together. |
+| **ID Cards** | Photograph the front and back; both are placed on one A4 page. |
+| **Extract Text** | Scan, then open the recognised text ready to copy. |
+| **To Word** | Scan and export as a Word document. |
+| **Sign** | Scan, then place your signature. |
+| **Timestamp** | Stamps the date and time onto each page. |
+| **Scan Code** | Reads QR codes and barcodes, with copy and open-link actions. |
+
+Single and Batch can also be chosen inside Extract Text, To Word, Sign and Timestamp.
+
+---
+
+## Camera Settings
+
+Open the menu at the top right of the camera screen.
+
+| Setting | Description |
+|:---|:---|
+| **Torch** | Off, On, Auto or Stay on. |
+| **Quality** | From Max down to 2M. Lower settings produce smaller files. |
+| **Auto capture** | Takes the photo for you when the page is steady. Off by default. |
+| **Grid** | Shows a thirds grid to help you line up the page. |
+| **Sound** | Plays the shutter sound. |
+| **Spirit level** | Shows when your phone is flat above the page. |
+
+---
+
+## Installation
+
+1. Open the [latest release](../../releases/latest) on your phone.
 2. Download the `.apk` file and open it.
 3. If Android asks, allow installs from your browser.
 
 Requires Android 7.0 or newer on an ARM device.
 
-## Tips for good scans
+---
 
-- Put the paper on a contrasting surface.
+## Tips for Good Scans
+
+- Place the page on a contrasting surface.
 - Use even light and avoid shadows.
 - Shoot from as close to straight above as you can.
 
-## Your data
+---
 
-Scans are stored in the app's private storage. Uninstalling QuickScan can delete them, so export anything important first.
+## Privacy
+
+Everything happens on your device. Scans and recognised text are stored in the app's private storage and are never uploaded. QuickScan has no ads, no analytics and no account system.
+
+Uninstalling the app can delete your scans, so export anything important first.
+
+---
 
 ## Building
 
-Needs JDK 17, the Android SDK (API 35) and Gradle 8.11.1.
+Requires JDK 17, the Android SDK (API 35) and Gradle 8.11.1.
 
 ```
 gradle assembleDebug
 ```
 
-You can also open the folder in Android Studio.
+You can also open the project in Android Studio and press Run.
+
+---
 
 ## Releasing
 
 Releases are built by GitHub Actions.
 
-1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` (once).
-2. Push a version tag such as `v1.3.1`.
+1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` once.
+2. Push a version tag such as `v1.4.1`.
 
-The signed APK appears under Releases. Never commit the keystore or its password.
+The signed APK is published under Releases. Never commit the keystore or its password.
 
-## Built with
+---
 
-Kotlin, Jetpack Compose, CameraX, OpenCV and ML Kit Text Recognition.
+## Built With
+
+| Library | Used for |
+|:---|:---|
+| [Jetpack Compose](https://developer.android.com/jetpack/compose) | Interface |
+| [CameraX](https://developer.android.com/media/camera/camerax) | Camera |
+| [OpenCV](https://opencv.org) | Edge detection, straightening and filters |
+| [ML Kit](https://developers.google.com/ml-kit) | Text recognition and code scanning |
+
+---
+
+## Disclaimer
+
+QuickScan is an independent project and is **not affiliated with, endorsed by, or maintained by any other scanner app or company**. Android is a trademark of Google LLC.
+
+---
+
+<div align="center">
+
+**QuickScan**
+
+*Scan fast. Keep it private.*
+
+<br>
+
+[**Download Latest Release**](https://github.com/notfuz/QuickScan/releases) · [**Report an Issue**](https://github.com/notfuz/QuickScan/issues) · [**View Source Code**](https://github.com/notfuz/QuickScan)
+
+<sub>Developed and maintained by <a href="https://github.com/notfuz">notfuz</a></sub>
+
+</div>

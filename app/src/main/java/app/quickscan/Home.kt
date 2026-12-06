@@ -52,14 +52,14 @@ enum class NavTab(val label: String, val icon: ImageVector) {
     MORE("More", Icons.Default.Settings),
 }
 
-enum class ToolId(val label: String, val emoji: String) {
-    SMART("Smart Scan", "📷"), BATCH("Batch Scan", "🗂"), ID("ID Cards", "🆔"), TEXT("Extract Text", "🔤"),
-    TIMESTAMP("Timestamp", "🕒"), CODE("Scan Code", "🔳"),
-    IMPORT_IMAGES("Import Images", "🖼"), IMPORT_FILES("Import Files", "📁"),
-    SCAN_WORD("Scan to Word", "📝"), TO_WORD("Doc to Word", "📄"), TO_JPG("Doc to JPG", "🖼"),
-    TO_PNG("Doc to PNG", "🖼"), TO_TXT("Doc to Text", "🔤"), TO_PDF("Share PDF", "📕"),
-    EDIT_PAGES("Edit Pages", "✏️"), MERGE("Merge", "🔗"), SIGN("Sign", "✍️"),
-    FOLDERS("Folders", "🗃"), SEARCH("Search Text", "🔎"),
+enum class ToolId(val label: String, val glyph: Glyph) {
+    SMART("Smart Scan", Glyph.CAMERA), BATCH("Batch Scan", Glyph.BATCH), ID("ID Cards", Glyph.ID),
+    TEXT("Extract Text", Glyph.TEXT), TIMESTAMP("Timestamp", Glyph.CLOCK), CODE("Scan Code", Glyph.QR),
+    IMPORT_IMAGES("Import Images", Glyph.IMAGE), IMPORT_FILES("Import Files", Glyph.FOLDER),
+    SCAN_WORD("Scan to Word", Glyph.WORD), TO_WORD("Doc to Word", Glyph.WORD), TO_JPG("Doc to JPG", Glyph.PICTURE_DOC),
+    TO_PNG("Doc to PNG", Glyph.PICTURE_DOC), TO_TXT("Doc to Text", Glyph.TEXT_DOC), TO_PDF("Share PDF", Glyph.PDF_DOC),
+    EDIT_PAGES("Edit Pages", Glyph.PENCIL), MERGE("Merge", Glyph.MERGE), SIGN("Sign", Glyph.SIGN),
+    FOLDERS("Folders", Glyph.FOLDER), SEARCH("Search Text", Glyph.SEARCH),
 }
 
 private val toolSections = listOf(
@@ -87,13 +87,13 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun Tile(emoji: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun Tile(glyph: Glyph, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
         modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
-            Text(emoji, fontSize = 24.sp)
+            GlyphIcon(glyph, size = 26.dp, tint = MaterialTheme.colorScheme.onSecondaryContainer)
         }
         Text(label, Modifier.padding(top = 6.dp), fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2)
     }
@@ -225,13 +225,13 @@ fun Main(
                         } else {
                             item {
                                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
-                                    Tile("📷", "Smart Scan") { onTool(ToolId.SMART) }
-                                    Tile("🛠", "PDF Tools") { onTab(NavTab.TOOLS) }
-                                    Tile("🖼", "Import Images") { onTool(ToolId.IMPORT_IMAGES) }
-                                    Tile("📁", "Import Files") { onTool(ToolId.IMPORT_FILES) }
-                                    Tile("🆔", "ID Cards") { onTool(ToolId.ID) }
-                                    Tile("🔤", "Extract Text") { onTool(ToolId.TEXT) }
-                                    Tile("⋯", "All") { onTab(NavTab.TOOLS) }
+                                    Tile(Glyph.CAMERA, "Smart Scan") { onTool(ToolId.SMART) }
+                                    Tile(Glyph.TOOLS, "PDF Tools") { onTab(NavTab.TOOLS) }
+                                    Tile(Glyph.IMAGE, "Import Images") { onTool(ToolId.IMPORT_IMAGES) }
+                                    Tile(Glyph.FOLDER, "Import Files") { onTool(ToolId.IMPORT_FILES) }
+                                    Tile(Glyph.ID, "ID Cards") { onTool(ToolId.ID) }
+                                    Tile(Glyph.TEXT, "Extract Text") { onTool(ToolId.TEXT) }
+                                    Tile(Glyph.GRID, "All") { onTab(NavTab.TOOLS) }
                                 }
                             }
                             if (scans.isEmpty()) item { Text("Your documents will appear here.\nTap New scan to start.", Modifier.padding(24.dp)) }
@@ -271,7 +271,7 @@ fun Main(
                                 Column {
                                     tools.chunked(4).forEach { line ->
                                         Row(Modifier.fillMaxWidth()) {
-                                            line.forEach { t -> Tile(t.emoji, t.label, Modifier.weight(1f)) { onTool(t) } }
+                                            line.forEach { t -> Tile(t.glyph, t.label, Modifier.weight(1f)) { onTool(t) } }
                                             repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
                                         }
                                     }

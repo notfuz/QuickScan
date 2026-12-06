@@ -184,12 +184,18 @@ fun ScanFlow(
 }
 
 @Composable
-private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
-    Box(
+private fun Pill(text: String, on: Boolean, glyph: Glyph? = null, onClick: () -> Unit) {
+    Row(
         Modifier.clip(RoundedCornerShape(50)).background(if (on) Color(0xFF5B4BE1) else Color(0x33FFFFFF))
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
-        Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (glyph != null) {
+            GlyphIcon(glyph, size = 16.dp, tint = Color.White)
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable
@@ -433,7 +439,7 @@ private fun CameraScreen(
             IconButton(onClose) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
             Spacer(Modifier.weight(1f))
             Box {
-                Pill("⚡ " + cam.torch.label, cam.torch != Torch.OFF) { torchMenu = true }
+                Pill(cam.torch.label, cam.torch != Torch.OFF, Glyph.BOLT) { torchMenu = true }
                 DropdownMenu(torchMenu, { torchMenu = false }) {
                     Torch.entries.forEach { t ->
                         DropdownMenuItem({ Text(t.label, fontWeight = if (t == cam.torch) FontWeight.Bold else null) }, { torchMenu = false; onCam(cam.copy(torch = t)) })
