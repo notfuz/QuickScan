@@ -146,7 +146,7 @@ QuickScan is an independent project and is **not affiliated with, endorsed by, o
 
 <br>
 
-[**Download Latest Release**](https://github.com/notfuz/QuickScan/releases) · [**Report an Issue**](https://github.com/notfuz/QuickScan/issues) · [**QuickScan Desktop**]([https://github.com/notfuz/QuickScan](https://github.com/notfuz/QuickScan-Desktop))
+[**Download Latest Release**](https://github.com/notfuz/QuickScan/releases) · [**Report an Issue**](https://github.com/notfuz/QuickScan/issues) · [**QuickScan Desktop**](https://github.com/notfuz/QuickScan-Desktop)
 
 <sub>Developed and maintained by <a href="https://github.com/notfuz">notfuz</a></sub>
 
