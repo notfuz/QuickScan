@@ -181,6 +181,8 @@ private fun CameraScreen(
                     var last: List<Float>? = null
                     var steady = 0
                     var armed = true
+                    var smooth: List<Float>? = null
+                    var missed = 0
                     analysis.setAnalyzer(worker) { image: ImageProxy ->
                         val found = image.use {
                             detectCorners(rotate(it.toBitmap(), it.imageInfo.rotationDegrees / 90))
@@ -193,9 +195,21 @@ private fun CameraScreen(
                         if (!still) armed = true
                         last = found
                         val shoot = armed && steady >= 8
+                        // Display only: ease towards new corners and ride out short dropouts.
+                        val shownBefore = smooth
+                        if (found != null) {
+                            missed = 0
+                            val jumped = shownBefore == null ||
+                                found.indices.any { abs(found[it] - shownBefore[it]) > 0.12f }
+                            smooth = if (jumped) found else
+                                found.indices.map { shownBefore!![it] + (found[it] - shownBefore[it]) * 0.35f }
+                        } else if (++missed > 6) {
+                            smooth = null
+                        }
+                        val display = smooth
                         ContextCompat.getMainExecutor(activity).execute {
                             if (!disposed) {
-                                outline = found
+                                outline = display
                                 if (shoot && autoNow) takeNow()
                             }
                         }

@@ -17,9 +17,11 @@ import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 enum class Filter(val label: String) { ORIGINAL("Original"), ENHANCE("Enhance"), GREY("Grey"), BW("B&W") }
 
@@ -98,12 +100,47 @@ fun detectCorners(bitmap: Bitmap): List<Float>? {
     }
 }
 
+/**
+ * Estimates the real width / height of a photographed rectangle (Zhang and He's method),
+ * assuming the lens centre is the middle of the photo.
+ */
+private fun trueRatio(p: FloatArray, cx: Double, cy: Double): Double? {
+    fun point(i: Int) = doubleArrayOf(p[i * 2] - cx, p[i * 2 + 1] - cy, 1.0)
+    fun cross(a: DoubleArray, b: DoubleArray) = doubleArrayOf(
+        a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+    )
+    fun dot(a: DoubleArray, b: DoubleArray) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    val m1 = point(0) // top left
+    val m2 = point(1) // top right
+    val m3 = point(3) // bottom left
+    val m4 = point(2) // bottom right
+    val k2 = dot(cross(m1, m4), m3) / dot(cross(m2, m4), m3)
+    val k3 = dot(cross(m1, m4), m2) / dot(cross(m3, m4), m2)
+    val n2 = DoubleArray(3) { k2 * m2[it] - m1[it] }
+    val n3 = DoubleArray(3) { k3 * m3[it] - m1[it] }
+    // With tilt in only one direction the focal length cannot be solved for,
+    // so fall back to a typical phone lens (about 1.5 times the half height).
+    val typical = (1.55 * max(cx, cy)).let { it * it }
+    val solved = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2])
+    val f2 = if (solved.isFinite() && solved > typical / 4 && solved < typical * 4) solved else typical
+    fun length(n: DoubleArray) = sqrt((n[0] * n[0] + n[1] * n[1]) / f2 + n[2] * n[2])
+    return (length(n2) / length(n3)).takeIf { it.isFinite() }
+}
+
 /** Straightens the area inside the corners into a rectangle. */
 private fun crop(source: Bitmap, corners: List<Float>): Bitmap {
     val p = FloatArray(8) { corners[it] * if (it % 2 == 0) source.width else source.height }
     fun side(a: Int, b: Int) = hypot(p[a * 2] - p[b * 2], p[a * 2 + 1] - p[b * 2 + 1])
-    val w = max(side(0, 1), side(3, 2)).roundToInt().coerceAtLeast(1)
-    val h = max(side(0, 3), side(1, 2)).roundToInt().coerceAtLeast(1)
+    var width = max(side(0, 1), side(3, 2))
+    var height = max(side(0, 3), side(1, 2))
+    // Undo foreshortening: stretch whichever side the camera angle shortened.
+    val ratio = trueRatio(p, source.width / 2.0, source.height / 2.0)
+    if (ratio != null && ratio / (width / height) in 0.35..2.8) {
+        if (ratio > width / height) width = (height * ratio).toFloat() else height = (width / ratio).toFloat()
+    }
+    val shrink = minOf(1f, 3000f / max(width, height))
+    val w = (width * shrink).roundToInt().coerceAtLeast(1)
+    val h = (height * shrink).roundToInt().coerceAtLeast(1)
     val target = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
     val matrix = Matrix()
     matrix.setPolyToPoly(p, 0, target, 0, 4)

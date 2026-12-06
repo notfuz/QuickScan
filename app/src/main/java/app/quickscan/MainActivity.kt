@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,27 +67,56 @@ fun App(activity: ComponentActivity) {
     var scanning by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
+    var failure by remember { mutableStateOf<String?>(null) }
+    var failedDrafts by remember { mutableStateOf(emptyList<Draft>()) }
+
     fun finishScan(drafts: List<Draft>) {
         scanning = false
         saving = true
         scope.launch {
+            var step = "preparing the pages"
+            var saved = false
             try {
                 val pages = withContext(Dispatchers.IO) { renderDrafts(context, drafts) }
+                step = "creating the PDF"
                 val dir = withContext(Dispatchers.IO) { store.save(pages) }
+                saved = true
                 saving = false
                 reload()
+                step = "reading the text (the PDF is saved)"
                 withContext(Dispatchers.IO) {
                     store.recognise(dir, pages.map { Uri.fromFile(it) })
                     drafts.forEach { it.file.delete() }
                     pages.forEach { it.delete() }
                 }
                 reload()
-            } catch (e: Exception) {
-                toast("Problem: ${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failedDrafts = if (saved) emptyList() else drafts
+                failure = "Failed while $step.\n${e.javaClass.simpleName}: ${e.message}"
             } finally {
                 saving = false
             }
         }
+    }
+
+    failure?.let { message ->
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Scan problem") },
+            text = { Text(message) },
+            confirmButton = {
+                Row {
+                    TextButton({ clipboard.setText(AnnotatedString(message)) }) { Text("Copy error") }
+                    if (failedDrafts.isNotEmpty()) {
+                        TextButton({ failure = null; finishScan(failedDrafts) }) { Text("Try again") }
+                    }
+                    TextButton({ failure = null; failedDrafts = emptyList() }) { Text("Close") }
+                }
+            },
+        )
     }
 
     fun send(scan: Scan, format: Format) {
