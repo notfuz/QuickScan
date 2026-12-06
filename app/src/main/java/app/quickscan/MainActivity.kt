@@ -2,6 +2,7 @@ package app.quickscan
 
 import android.os.Bundle
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -22,10 +23,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,9 +33,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,40 +63,30 @@ fun App(activity: ComponentActivity) {
     suspend fun reload() { scans = withContext(Dispatchers.IO) { store.list() } }
     LaunchedEffect(Unit) { reload() }
 
-    val scanner = remember {
-        GmsDocumentScanning.getClient(
-            GmsDocumentScannerOptions.Builder()
-                .setGalleryImportAllowed(true)
-                .setResultFormats(
-                    GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
-                    GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
-                )
-                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                .build()
-        )
-    }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val data = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-        val pdf = data?.pdf?.uri ?: return@rememberLauncherForActivityResult
-        val pages = data.pages.orEmpty().map { it.imageUri }
+    var scanning by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    fun finishScan(drafts: List<Draft>) {
+        scanning = false
+        saving = true
         scope.launch {
             try {
-                val dir = withContext(Dispatchers.IO) { store.save(pdf) }
+                val pages = withContext(Dispatchers.IO) { renderDrafts(context, drafts) }
+                val dir = withContext(Dispatchers.IO) { store.save(pages) }
+                saving = false
                 reload()
-                withContext(Dispatchers.IO) { store.recognise(dir, pages) }
+                withContext(Dispatchers.IO) {
+                    store.recognise(dir, pages.map { Uri.fromFile(it) })
+                    drafts.forEach { it.file.delete() }
+                    pages.forEach { it.delete() }
+                }
                 reload()
             } catch (e: Exception) {
                 toast("Problem: ${e.message}")
+            } finally {
+                saving = false
             }
         }
-    }
-
-    fun startScan() {
-        scanner.getStartScanIntent(activity)
-            .addOnSuccessListener { launcher.launch(IntentSenderRequest.Builder(it).build()) }
-            .addOnFailureListener { toast("Scanner unavailable: ${it.message}") }
     }
 
     fun send(scan: Scan, format: Format) {
@@ -121,6 +106,15 @@ fun App(activity: ComponentActivity) {
 
     val shown = scans.filter {
         it.name.contains(query, ignoreCase = true) || it.text.contains(query, ignoreCase = true)
+    }
+
+    if (scanning) {
+        ScanFlow(activity, onCancel = { scanning = false }, onDone = { finishScan(it) })
+        return
+    }
+    if (saving) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        return
     }
 
     val current = scans.firstOrNull { it.dir == selected?.dir }
@@ -152,7 +146,7 @@ fun App(activity: ComponentActivity) {
         topBar = { LargeTopAppBar(title = { Text("QuickScan", fontWeight = FontWeight.Bold) }) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { startScan() },
+                onClick = { scanning = true },
                 icon = { Icon(Icons.Default.Add, null) },
                 text = { Text("Scan") },
             )

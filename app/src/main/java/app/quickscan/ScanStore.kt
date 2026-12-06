@@ -1,6 +1,10 @@
 package app.quickscan
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -31,17 +35,28 @@ class ScanStore(private val context: Context) {
         }
         .sortedByDescending { it.created }
 
-    fun save(pdf: Uri): File {
+    /** Builds a PDF from finished page images. */
+    fun save(pages: List<File>): File {
         val now = System.currentTimeMillis()
         val dir = File(root, now.toString()).apply { mkdirs() }
+        val document = PdfDocument()
         try {
-            val input = context.contentResolver.openInputStream(pdf) ?: error("Cannot read scan")
-            input.use { source -> File(dir, "scan.pdf").outputStream().use { source.copyTo(it) } }
+            pages.forEachIndexed { i, file ->
+                val bitmap = BitmapFactory.decodeFile(file.path) ?: error("Cannot read page")
+                val height = 595 * bitmap.height / bitmap.width
+                val page = document.startPage(PdfDocument.PageInfo.Builder(595, height, i + 1).create())
+                page.canvas.drawBitmap(bitmap, null, Rect(0, 0, 595, height), Paint(Paint.FILTER_BITMAP_FLAG))
+                document.finishPage(page)
+                bitmap.recycle()
+            }
+            File(dir, "scan.pdf").outputStream().use { document.writeTo(it) }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(Date(now))
             File(dir, "name.txt").writeText("Scan $stamp")
         } catch (e: Exception) {
             dir.deleteRecursively()
             throw e
+        } finally {
+            document.close()
         }
         return dir
     }
