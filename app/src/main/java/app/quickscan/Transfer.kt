@@ -1,0 +1,356 @@
+package app.quickscan
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class Pc(val host: String, val port: Int, val token: String, val name: String)
+data class Remote(val id: String, val name: String, val size: Long)
+
+/** Talks to QuickScan for Desktop over the local network. Every call blocks, so use it off the main thread. */
+object Net {
+    private fun open(host: String, port: Int, path: String, method: String, token: String?): HttpURLConnection {
+        val c = URL("http://$host:$port$path").openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 4000
+        c.readTimeout = 20000
+        if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+        return c
+    }
+
+    private fun HttpURLConnection.body(): String {
+        val stream = if (responseCode in 200..299) inputStream else errorStream
+        return stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+    }
+
+    private fun HttpURLConnection.checked(): String {
+        val text = body()
+        if (responseCode !in 200..299) {
+            val reason = runCatching { JSONObject(text).getString("error") }.getOrDefault("error $responseCode")
+            error(reason)
+        }
+        return text
+    }
+
+    fun pair(host: String, port: Int, code: String, device: String): Pc {
+        val c = open(host, port, "/api/pair", "POST", null)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(JSONObject().put("code", code).put("device", device).toString().toByteArray()) }
+            val hello = JSONObject(c.checked())
+            return Pc(host, port, hello.getString("token"), hello.optString("name", host))
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun ping(pc: Pc): Boolean {
+        val c = open(pc.host, pc.port, "/api/ping", "GET", pc.token)
+        return try { c.responseCode == 200 } finally { c.disconnect() }
+    }
+
+    fun upload(pc: Pc, name: String, input: InputStream) {
+        val c = open(pc.host, pc.port, "/api/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8"), "POST", pc.token)
+        try {
+            c.doOutput = true
+            c.setChunkedStreamingMode(64 * 1024)
+            c.readTimeout = 120000
+            c.outputStream.use { out -> input.use { it.copyTo(out) } }
+            c.checked()
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun outbox(pc: Pc): List<Remote> {
+        val c = open(pc.host, pc.port, "/api/outbox", "GET", pc.token)
+        try {
+            val files = JSONObject(c.checked()).getJSONArray("files")
+            return List(files.length()) { i -> files.getJSONObject(i).let { Remote(it.getString("id"), it.getString("name"), it.optLong("size")) } }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun download(pc: Pc, id: String, target: File) {
+        val c = open(pc.host, pc.port, "/api/file/$id", "GET", pc.token)
+        try {
+            if (c.responseCode != 200) error("download failed (${c.responseCode})")
+            c.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun ack(pc: Pc, id: String) {
+        val c = open(pc.host, pc.port, "/api/ack/$id", "POST", pc.token)
+        try { c.checked() } finally { c.disconnect() }
+    }
+}
+
+/** The paired computer, plus a short activity log for the Computer screen. */
+class PcSession(private val context: Context) {
+    private val prefs = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
+    private var polling = false
+    val receivedDir = File(context.filesDir, "received").apply { mkdirs() }
+    var pc by mutableStateOf(load())
+        private set
+    var online by mutableStateOf<Boolean?>(null)
+        private set
+    val log = mutableStateListOf<String>()
+
+    private fun load(): Pc? {
+        val host = prefs.getString("host", null) ?: return null
+        val token = prefs.getString("token", null) ?: return null
+        return Pc(host, prefs.getInt("port", 47653), token, prefs.getString("name", host).orEmpty())
+    }
+
+    fun note(message: String) {
+        log.add(0, message)
+        while (log.size > 30) log.removeAt(log.lastIndex)
+    }
+
+    fun unpair() {
+        prefs.edit().clear().apply()
+        pc = null
+        online = null
+        note("Disconnected")
+    }
+
+    suspend fun pair(host: String, port: Int, code: String): String = withContext(Dispatchers.IO) {
+        val found = Net.pair(host, port, code.trim(), Build.MODEL ?: "Android phone")
+        prefs.edit().putString("host", found.host).putInt("port", found.port).putString("token", found.token).putString("name", found.name).apply()
+        pc = found
+        online = true
+        note("Connected to ${found.name}")
+        found.name
+    }
+
+    suspend fun refresh() {
+        val p = pc ?: return
+        online = withContext(Dispatchers.IO) { runCatching { Net.ping(p) }.getOrDefault(false) }
+    }
+
+    suspend fun send(uris: List<Uri>) {
+        for (uri in uris) {
+            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: "file"
+            sendStream(name) { context.contentResolver.openInputStream(uri) ?: error("Cannot read $name") }
+        }
+    }
+
+    suspend fun sendFile(file: File, name: String) = sendStream(name) { file.inputStream() }
+
+    private suspend fun sendStream(name: String, open: () -> InputStream) {
+        val p = pc ?: return
+        try {
+            withContext(Dispatchers.IO) { Net.upload(p, name, open()) }
+            online = true
+            note("Sent $name")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            online = false
+            note("Could not send $name: ${e.message}")
+        }
+    }
+
+    /** Fetches whatever the computer has queued. PDFs and pictures go into the library. Returns how many arrived. */
+    suspend fun poll(store: ScanStore): Int = withContext(Dispatchers.IO) {
+        val p = pc ?: return@withContext 0
+        if (polling) return@withContext 0
+        polling = true
+        var got = 0
+        try {
+            for (item in Net.outbox(p)) {
+                val temp = File(context.cacheDir, "recv-${System.nanoTime()}")
+                try {
+                    Net.download(p, item.id, temp)
+                    val lower = item.name.lowercase()
+                    val base = item.name.substringBeforeLast('.')
+                    when {
+                        lower.endsWith(".pdf") -> store.importPdf(temp, base, "From PC")
+                        lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ->
+                            store.label(store.save(listOf(temp)), base, "From PC")
+                        else -> temp.copyTo(uniqueFile(receivedDir, item.name))
+                    }
+                    Net.ack(p, item.id)
+                    got++
+                    note("Received ${item.name}")
+                } finally {
+                    temp.delete()
+                }
+            }
+            online = true
+        } catch (e: Exception) {
+            online = false
+        } finally {
+            polling = false
+        }
+        got
+    }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        val safe = name.replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").ifBlank { "file" }
+        val ext = safe.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        val base = safe.removeSuffix(ext)
+        var file = File(dir, safe)
+        var n = 1
+        while (file.exists()) file = File(dir, "$base ($n)$ext").also { n++ }
+        return file
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransferScreen(
+    activity: ComponentActivity,
+    session: PcSession,
+    onBack: () -> Unit,
+    onScanCode: () -> Unit,
+    onPairManual: (String, Int, String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val pc = session.pc
+    var address by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var confirmUnpair by remember { mutableStateOf(false) }
+    var received by remember { mutableStateOf(session.receivedDir.listFiles().orEmpty().sortedByDescending { it.lastModified() }) }
+    BackHandler(onBack = onBack)
+    LaunchedEffect(pc) { session.refresh() }
+    LaunchedEffect(session.log.size) { received = session.receivedDir.listFiles().orEmpty().sortedByDescending { it.lastModified() } }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch { session.send(uris) }
+    }
+
+    fun open(file: File, share: Boolean) {
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        val intent = if (share) Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+        else Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        intent.clipData = ClipData.newRawUri(file.name, uri)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(if (share) Intent.createChooser(intent, "Share") else intent)
+        } catch (e: Exception) {
+            Toast.makeText(activity, "No app can open this file", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            AppHeader("Computer", onBack)
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (pc == null) {
+                    item {
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Connect to your PC", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text("Install QuickScan for Desktop, open its Transfer page and choose Show pairing code. Both devices need to be on the same Wi-Fi.")
+                                GradientButton("Scan pairing code", onScanCode, Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    item {
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Or enter it by hand", fontWeight = FontWeight.Bold)
+                                OutlinedTextField(address, { address = it }, label = { Text("PC address, e.g. 192.168.1.20") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("6 digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                FilledTonalButton({
+                                    val parts = address.trim().split(":")
+                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 47653
+                                    onPairManual(parts[0], port, code)
+                                }, enabled = address.isNotBlank() && code.length == 6) { Text("Connect") }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(pc.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    when (session.online) {
+                                        true -> "Connected · ${pc.host}"
+                                        false -> "Not reachable. Check that the PC is on, QuickScan is open and you are on the same Wi-Fi."
+                                        null -> "Checking..."
+                                    }
+                                )
+                                GradientButton("Send files to PC", { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth())
+                                Text("Files you send from the PC arrive while this app is open. PDFs and pictures go into your library under From PC.", style = MaterialTheme.typography.bodySmall)
+                                Row {
+                                    TextButton({ scope.launch { session.refresh() } }) { Text("Check connection") }
+                                    TextButton({ confirmUnpair = true }) { Text("Disconnect") }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (session.log.isNotEmpty()) {
+                    item { Text("Activity", fontWeight = FontWeight.Bold) }
+                    items(session.log.take(8)) { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                if (received.isNotEmpty()) {
+                    item { Text("Other files from the PC", fontWeight = FontWeight.Bold) }
+                    items(received, key = { it.name }) { file ->
+                        ListItem(
+                            headlineContent = { Text(file.name, maxLines = 1) },
+                            trailingContent = {
+                                Row {
+                                    TextButton({ open(file, false) }) { Text("Open") }
+                                    TextButton({ open(file, true) }) { Text("Share") }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            title = { Text("Disconnect from ${pc?.name}?") },
+            text = { Text("You can pair again any time from the PC.") },
+            confirmButton = { TextButton({ confirmUnpair = false; session.unpair() }) { Text("Disconnect") } },
+            dismissButton = { TextButton({ confirmUnpair = false }) { Text("Cancel") } },
+        )
+    }
+}

@@ -92,7 +92,7 @@ Requires Android 7.0 or newer on an ARM device.
 
 ## Privacy
 
-Everything happens on your device. Scans and recognised text are stored in the app's private storage and are never uploaded. QuickScan has no ads, no analytics and no account system.
+Everything happens on your device. Scans and recognised text are stored in the app's private storage and are never uploaded to any server. The only network use is the optional Computer feature, which talks directly to QuickScan for Desktop on your own Wi-Fi (unencrypted, so pair only on networks you trust). QuickScan has no ads, no analytics and no account system.
 
 Uninstalling the app can delete your scans, so export anything important first.
 
@@ -115,7 +115,7 @@ You can also open the project in Android Studio and press Run.
 Releases are built by GitHub Actions.
 
 1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` once.
-2. Push a version tag such as `v1.4.1`.
+2. Push a version tag such as `v1.5.0`.
 
 The signed APK is published under Releases. Never commit the keystore or its password.
 

@@ -102,6 +102,7 @@ fun ScanFlow(
     modes: List<Mode> = Mode.entries,
     persist: Boolean = true,
     start: String? = null,
+    onPair: ((String) -> Unit)? = null,
 ) {
     val prefs = remember { activity.getSharedPreferences("camera", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -138,6 +139,7 @@ fun ScanFlow(
             count = drafts.size,
             hint = if (mode == Mode.ID) (if (idPending.isEmpty()) "Front of the card" else "Now the back") else null,
             start = start,
+            onPair = onPair,
             onPages = { added0 ->
                 val added = if (mode.timestamp) added0.map { it.copy(timestamp = true) } else added0
                 if (mode == Mode.ID) {
@@ -236,6 +238,7 @@ private fun CameraScreen(
     count: Int,
     hint: String?,
     start: String?,
+    onPair: ((String) -> Unit)?,
     onPages: (List<Draft>) -> Unit,
     onReview: () -> Unit,
     onClose: () -> Unit,
@@ -274,6 +277,7 @@ private fun CameraScreen(
     val modeNow by rememberUpdatedState(mode)
     val codeNow by rememberUpdatedState(code)
     val soundNow by rememberUpdatedState(cam.sound)
+    val pairNow by rememberUpdatedState(onPair)
 
     fun take() {
         if (busy) return
@@ -359,6 +363,7 @@ private fun CameraScreen(
                     var steady = 0
                     var armed = true
                     var smooth: List<Float>? = null
+                    var handled = false
                     var missed = 0
                     analysis.setAnalyzer(worker) { image: ImageProxy ->
                         if (modeNow == Mode.CODE) {
@@ -376,7 +381,14 @@ private fun CameraScreen(
                             }
                             ContextCompat.getMainExecutor(activity).execute {
                                 outline = null
-                                if (!disposed && value != null && codeNow == null) code = value
+                                if (!disposed && value != null && codeNow == null) {
+                                    val pair = pairNow
+                                    if (pair != null && value.startsWith("quickscan://pair")) {
+                                        if (!handled) { handled = true; pair(value) }
+                                    } else {
+                                        code = value
+                                    }
+                                }
                             }
                             return@setAnalyzer
                         }

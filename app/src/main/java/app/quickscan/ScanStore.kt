@@ -59,6 +59,24 @@ class ScanStore(private val context: Context) {
         return dir
     }
 
+    /** Adds an existing PDF to the library without re-rendering it. */
+    fun importPdf(pdf: File, name: String, folder: String): File {
+        val dir = File(root, System.currentTimeMillis().toString()).apply { mkdirs() }
+        try {
+            pdf.copyTo(File(dir, "scan.pdf"))
+            label(dir, name, folder)
+        } catch (e: Throwable) {
+            dir.deleteRecursively()
+            throw e
+        }
+        return dir
+    }
+
+    fun label(dir: File, name: String, folder: String) {
+        File(dir, "name.txt").writeText(name)
+        File(dir, "folder.txt").writeText(folder)
+    }
+
     /** Replaces a scan's pages. The old PDF stays in place unless the new one is complete. */
     fun rebuild(scan: Scan, pages: List<File>) {
         val temp = File(scan.dir, "scan.tmp")

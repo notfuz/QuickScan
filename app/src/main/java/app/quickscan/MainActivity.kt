@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,10 +97,19 @@ fun App(activity: ComponentActivity) {
     var failure by remember { mutableStateOf<String?>(null) }
     var failedDrafts by remember { mutableStateOf(emptyList<Draft>()) }
     var failedPost by remember { mutableStateOf(Post.NONE) }
+    val session = remember { PcSession(context.applicationContext) }
+    var transfer by remember { mutableStateOf(false) }
+    var pendingPair by remember { mutableStateOf<String?>(null) }
 
     fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     suspend fun reload() { scans = withContext(Dispatchers.IO) { store.list() } }
     LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(session.pc) {
+        while (session.pc != null) {
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && session.poll(store) > 0) reload()
+            delay(5000)
+        }
+    }
 
     fun send(targets: List<Scan>, format: Format) {
         if ((format == Format.TXT || format == Format.DOCX) && targets.any { it.text.isBlank() }) {
@@ -193,7 +204,21 @@ fun App(activity: ComponentActivity) {
             ToolId.IMPORT_FILES -> startCamera(null, "files")
             ToolId.FOLDERS -> tab = NavTab.FILES
             ToolId.SEARCH -> tab = NavTab.HOME
+            ToolId.PC -> transfer = true
             else -> picking = tool
+        }
+    }
+
+    fun pairWith(host: String, port: Int, code: String) {
+        scope.launch {
+            try {
+                toast("Connected to " + session.pair(host, port, code))
+                transfer = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("Pairing failed: ${e.message}")
+            }
         }
     }
 
@@ -232,6 +257,23 @@ fun App(activity: ComponentActivity) {
             }
         }
     }
+    pendingPair?.let { link ->
+        val uri = Uri.parse(link)
+        val host = uri.getQueryParameter("h").orEmpty()
+        val port = uri.getQueryParameter("p")?.toIntOrNull()
+        val code = uri.getQueryParameter("c").orEmpty()
+        val name = uri.getQueryParameter("n") ?: host
+        val valid = port != null && code.length == 6 && Regex("[A-Za-z0-9.-]{1,100}").matches(host)
+        AlertDialog(
+            onDismissRequest = { pendingPair = null },
+            title = { Text(if (valid) "Connect to $name?" else "Not a QuickScan code") },
+            text = { Text(if (valid) "Only connect if you started pairing on your own computer. Address: $host" else "That code could not be used.") },
+            confirmButton = {
+                TextButton({ pendingPair = null; if (valid) pairWith(host, port!!, code) }) { Text(if (valid) "Connect" else "OK") }
+            },
+            dismissButton = if (valid) ({ TextButton({ pendingPair = null }) { Text("Cancel") } }) else null,
+        )
+    }
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false },
@@ -266,6 +308,7 @@ fun App(activity: ComponentActivity) {
             onCancel = { scanning = false; scanStart = null },
             onDone = { drafts, post -> finishScan(drafts, post) },
             start = scanStart,
+            onPair = { link -> scanning = false; scanStart = null; pendingPair = link },
         )
         return
     }
@@ -274,6 +317,15 @@ fun App(activity: ComponentActivity) {
         return
     }
 
+    if (transfer) {
+        TransferScreen(
+            activity, session,
+            onBack = { transfer = false },
+            onScanCode = { startCamera(Mode.CODE) },
+            onPairManual = { host, port, code -> pairWith(host, port, code) },
+        )
+        return
+    }
     val current = scans.firstOrNull { it.dir == selected?.dir }
 
     /** Rewrites a saved scan, then refreshes its text if the pages themselves changed. */
@@ -325,6 +377,8 @@ fun App(activity: ComponentActivity) {
             onExport = { send(listOf(current), it) },
             onEditPages = { editing = true },
             onSign = { signing = true },
+            canSend = session.pc != null,
+            onSendPc = { scope.launch { session.sendFile(current.pdf, current.name + ".pdf"); toast(session.log.firstOrNull().orEmpty()) } },
             onMove = { scope.launch { withContext(Dispatchers.IO) { store.move(current, it) }; reload() } },
             onRename = { scope.launch { withContext(Dispatchers.IO) { store.rename(current, it) }; reload() } },
             onSaveText = {
@@ -366,6 +420,8 @@ fun App(activity: ComponentActivity) {
         onDeleteChosen = { deleting = true },
         onTool = { onTool(it) },
         onNewScan = { startCamera(null) },
+        computer = session.pc?.let { "Connected to " + it.name } ?: "Not connected. Pair with QuickScan for Desktop.",
+        onComputer = { transfer = true },
     )
 }
 
@@ -379,6 +435,8 @@ fun Detail(
     onExport: (Format) -> Unit,
     onEditPages: () -> Unit,
     onSign: () -> Unit,
+    canSend: Boolean,
+    onSendPc: () -> Unit,
     onMove: (String) -> Unit,
     onRename: (String) -> Unit,
     onSaveText: (String) -> Unit,
@@ -413,6 +471,7 @@ fun Detail(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AssistChip(onClick = onEditPages, label = { Text("Edit pages") }, leadingIcon = { Icon(Icons.Default.List, null, Modifier.size(18.dp)) })
+                if (canSend) AssistChip(onClick = onSendPc, label = { Text("Send to PC") }, leadingIcon = { GlyphIcon(Glyph.MONITOR, size = 18.dp) })
                 AssistChip(onClick = onSign, label = { Text("Sign") }, leadingIcon = { Icon(Icons.Default.Create, null, Modifier.size(18.dp)) })
                 AssistChip(onClick = { moving = true }, label = { Text(scan.folder.ifBlank { "Add to folder" }) }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
             }

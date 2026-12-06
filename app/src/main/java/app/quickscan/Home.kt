@@ -59,7 +59,7 @@ enum class ToolId(val label: String, val glyph: Glyph) {
     SCAN_WORD("Scan to Word", Glyph.WORD), TO_WORD("Doc to Word", Glyph.WORD), TO_JPG("Doc to JPG", Glyph.PICTURE_DOC),
     TO_PNG("Doc to PNG", Glyph.PICTURE_DOC), TO_TXT("Doc to Text", Glyph.TEXT_DOC), TO_PDF("Share PDF", Glyph.PDF_DOC),
     EDIT_PAGES("Edit Pages", Glyph.PENCIL), MERGE("Merge", Glyph.MERGE), SIGN("Sign", Glyph.SIGN),
-    FOLDERS("Folders", Glyph.FOLDER), SEARCH("Search Text", Glyph.SEARCH),
+    FOLDERS("Folders", Glyph.FOLDER), SEARCH("Search Text", Glyph.SEARCH), PC("Computer", Glyph.MONITOR),
 }
 
 private val toolSections = listOf(
@@ -67,7 +67,7 @@ private val toolSections = listOf(
     "Import" to listOf(ToolId.IMPORT_IMAGES, ToolId.IMPORT_FILES),
     "Convert" to listOf(ToolId.SCAN_WORD, ToolId.TO_WORD, ToolId.TO_JPG, ToolId.TO_PNG, ToolId.TO_TXT, ToolId.TO_PDF),
     "Edit" to listOf(ToolId.EDIT_PAGES, ToolId.MERGE, ToolId.SIGN),
-    "Utilities" to listOf(ToolId.FOLDERS, ToolId.SEARCH),
+    "Utilities" to listOf(ToolId.PC, ToolId.FOLDERS, ToolId.SEARCH),
 )
 
 fun dateText(ms: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ms))
@@ -152,6 +152,8 @@ fun Main(
     onDeleteChosen: () -> Unit,
     onTool: (ToolId) -> Unit,
     onNewScan: () -> Unit,
+    computer: String,
+    onComputer: () -> Unit,
 ) {
     val selecting = chosen.isNotEmpty()
     BackHandler(selecting) { onClearChosen() }
@@ -280,14 +282,14 @@ fun Main(
                         }
                     }
                 }
-                NavTab.MORE -> MoreTab(scans)
+                NavTab.MORE -> MoreTab(scans, computer, onComputer)
             }
         }
     }
 }
 
 @Composable
-private fun MoreTab(scans: List<Scan>) {
+private fun MoreTab(scans: List<Scan>, computer: String, onComputer: () -> Unit) {
     val context = LocalContext.current
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
     val megabytes = scans.sumOf { it.pdf.length() } / 1_048_576.0
@@ -301,6 +303,15 @@ private fun MoreTab(scans: List<Scan>) {
                 Text("QuickScan $version", fontWeight = FontWeight.Bold)
                 Text("No ads, no accounts. Your scans stay on this phone.")
                 Text("${scans.size} documents · %.1f MB".format(megabytes), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = onComputer)) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphIcon(Glyph.MONITOR, size = 28.dp)
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text("Computer", fontWeight = FontWeight.Bold)
+                    Text(computer, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         OutlinedButton({
