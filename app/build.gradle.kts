@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val tagVersion = System.getenv("VERSION_NAME") ?: "1.0.0"
+val (major, minor, patch) = tagVersion.split(".").map { it.toInt() }
+val keystorePath: String? = System.getenv("KEYSTORE_FILE")
+
 android {
     namespace = "app.quickscan"
     compileSdk = 35
@@ -11,8 +15,21 @@ android {
         applicationId = "app.quickscan"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = tagVersion
+    }
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "quickscan"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release { signingConfig = signingConfigs.findByName("release") }
     }
     buildFeatures { compose = true }
     compileOptions {
