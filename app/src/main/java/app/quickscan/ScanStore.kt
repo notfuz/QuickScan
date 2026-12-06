@@ -61,6 +61,8 @@ class ScanStore(private val context: Context) {
 
     fun rename(scan: Scan, name: String) = File(scan.dir, "name.txt").writeText(name)
 
+    fun saveText(scan: Scan, text: String) = File(scan.dir, "text.txt").writeText(text)
+
     fun delete(scan: Scan) {
         scan.dir.deleteRecursively()
     }
