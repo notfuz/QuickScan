@@ -319,7 +319,7 @@ fun App(activity: ComponentActivity) {
 
     if (transfer) {
         TransferScreen(
-            activity, session,
+            activity, session, scans,
             onBack = { transfer = false },
             onScanCode = { startCamera(Mode.CODE) },
             onPairManual = { host, port, code -> pairWith(host, port, code) },
@@ -416,6 +416,12 @@ fun App(activity: ComponentActivity) {
         onOpen = { selected = it },
         onShare = { send(listOf(it), Format.PDF) },
         onShareChosen = { send(chosenScans, Format.PDF) },
+        canSend = session.pc != null,
+        onSendChosen = {
+            val picked = chosenScans
+            chosen = emptySet()
+            scope.launch { toast(session.sendScans(picked)) }
+        },
         onMoveChosen = { moving = true },
         onDeleteChosen = { deleting = true },
         onTool = { onTool(it) },

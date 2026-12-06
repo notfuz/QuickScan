@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -169,6 +170,18 @@ class PcSession(private val context: Context) {
         }
     }
 
+    /** Sends whole documents as PDFs. Returns a one-line result for a toast. */
+    suspend fun sendScans(scans: List<Scan>): String {
+        if (scans.isEmpty()) return "Nothing selected"
+        var failed = 0
+        for (scan in scans) {
+            val before = log.firstOrNull()
+            sendFile(scan.pdf, scan.name + ".pdf")
+            if (log.firstOrNull()?.startsWith("Could not") == true && log.firstOrNull() != before) failed++
+        }
+        return if (failed == 0) "Sent ${scans.size} to ${pc?.name ?: "PC"}" else "$failed of ${scans.size} could not be sent"
+    }
+
     suspend fun sendFile(file: File, name: String) = sendStream(name) { file.inputStream() }
 
     private suspend fun sendStream(name: String, open: () -> InputStream) {
@@ -236,6 +249,7 @@ class PcSession(private val context: Context) {
 fun TransferScreen(
     activity: ComponentActivity,
     session: PcSession,
+    scans: List<Scan>,
     onBack: () -> Unit,
     onScanCode: () -> Unit,
     onPairManual: (String, Int, String) -> Unit,
@@ -245,6 +259,8 @@ fun TransferScreen(
     var address by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var confirmUnpair by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(emptySet<String>()) }
     var received by remember { mutableStateOf(session.receivedDir.listFiles().orEmpty().sortedByDescending { it.lastModified() }) }
     BackHandler(onBack = onBack)
     LaunchedEffect(pc) { session.refresh() }
@@ -312,7 +328,8 @@ fun TransferScreen(
                                         null -> "Checking..."
                                     }
                                 )
-                                GradientButton("Send files to PC", { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth())
+                                GradientButton("Send a scan", { picked = emptySet(); choosing = true }, Modifier.fillMaxWidth())
+                                OutlinedButton({ picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Send other files") }
                                 Text("Files you send from the PC arrive while this app is open. PDFs and pictures go into your library under From PC.", style = MaterialTheme.typography.bodySmall)
                                 Row {
                                     TextButton({ scope.launch { session.refresh() } }) { Text("Check connection") }
@@ -344,6 +361,36 @@ fun TransferScreen(
         }
     }
 
+    if (choosing) {
+        ModalBottomSheet(onDismissRequest = { choosing = false }) {
+            Text("Choose scans to send", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+            if (scans.isEmpty()) Text("No scans yet. Scan a document first.", Modifier.padding(16.dp))
+            LazyColumn(Modifier.weight(1f, fill = false)) {
+                items(scans, key = { it.dir.name }) { scan ->
+                    val on = scan.dir.name in picked
+                    ListItem(
+                        headlineContent = { Text(scan.name, maxLines = 1) },
+                        supportingContent = { Text(dateText(scan.created)) },
+                        leadingContent = { Checkbox(on, null) },
+                        modifier = Modifier.clickable { picked = if (on) picked - scan.dir.name else picked + scan.dir.name },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ picked = if (picked.size == scans.size) emptySet() else scans.map { it.dir.name }.toSet() }) { Text("All") }
+                Spacer(Modifier.weight(1f))
+                GradientButton(
+                    if (picked.isEmpty()) "Send" else "Send ${picked.size}",
+                    {
+                        val list = scans.filter { it.dir.name in picked }
+                        choosing = false
+                        scope.launch { Toast.makeText(activity, session.sendScans(list), Toast.LENGTH_SHORT).show() }
+                    },
+                    enabled = picked.isNotEmpty(),
+                )
+            }
+        }
+    }
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },

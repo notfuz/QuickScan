@@ -148,6 +148,8 @@ fun Main(
     onOpen: (Scan) -> Unit,
     onShare: (Scan) -> Unit,
     onShareChosen: () -> Unit,
+    canSend: Boolean,
+    onSendChosen: () -> Unit,
     onMoveChosen: () -> Unit,
     onDeleteChosen: () -> Unit,
     onTool: (ToolId) -> Unit,
@@ -194,6 +196,7 @@ fun Main(
             if (selecting) {
                 AppHeader("${chosen.size} selected", onClearChosen) {
                     TextButton(onChooseAll, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("All") }
+                    if (canSend) TextButton(onSendChosen, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("To PC") }
                     IconButton(onShareChosen) { Icon(Icons.Default.Share, "Share") }
                     TextButton(onMoveChosen, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Folder") }
                     IconButton(onDeleteChosen) { Icon(Icons.Default.Delete, "Delete") }
