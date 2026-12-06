@@ -52,7 +52,7 @@ You can also open the folder in Android Studio.
 Releases are built by GitHub Actions.
 
 1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` (once).
-2. Push a version tag such as `v1.3.0`.
+2. Push a version tag such as `v1.3.1`.
 
 The signed APK appears under Releases. Never commit the keystore or its password.
 

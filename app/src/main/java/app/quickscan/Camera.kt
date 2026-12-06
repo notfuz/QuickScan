@@ -19,6 +19,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +45,20 @@ private fun newPhoto(activity: ComponentActivity): File =
     File(activity.cacheDir, "capture").apply { mkdirs() }.let { File(it, "${System.nanoTime()}.jpg") }
 
 private fun draftFor(file: File) = Draft(file, detectCorners(loadPhoto(file, 1000)) ?: fullPage)
+
+@Composable
+private fun CamChip(on: Boolean, label: String, onClick: () -> Unit) {
+    FilterChip(
+        selected = on,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            labelColor = Color.White,
+            selectedContainerColor = Color(0xFF5B4BE1),
+            selectedLabelColor = Color.White,
+        ),
+    )
+}
 
 /** Camera, then review. Manual single-page capture is the default. */
 @Composable
@@ -236,11 +254,9 @@ private fun CameraScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton({ onAuto(!auto) }) { Text(if (auto) "Auto" else "Manual") }
-            FilledTonalButton({ onBatch(!batch) }) { Text(if (batch) "Batch" else "Single") }
-            FilledTonalButton({ torch = !torch; camera?.cameraControl?.enableTorch(torch) }) {
-                Text(if (torch) "Light on" else "Light off")
-            }
+            CamChip(auto, "Auto capture") { onAuto(!auto) }
+            CamChip(batch, "Batch pages") { onBatch(!batch) }
+            CamChip(torch, "Light") { torch = !torch; camera?.cameraControl?.enableTorch(torch) }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             if (allowed) {
@@ -266,9 +282,15 @@ private fun CameraScreen(
             TextButton(
                 { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 enabled = !busy,
-            ) { Text("Gallery") }
-            Button({ take() }, enabled = allowed && !busy, modifier = Modifier.height(64.dp)) { Text("Capture") }
-            TextButton(onReview, enabled = count > 0 && !busy) { Text("Review ($count)") }
+            ) { Text("Gallery", color = Color.White) }
+            Box(
+                Modifier.size(76.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
+                    .clip(CircleShape).background(if (allowed && !busy) Color.White else Color.Gray)
+                    .clickable(enabled = allowed && !busy) { take() }
+            )
+            TextButton(onReview, enabled = count > 0 && !busy) {
+                Text(if (count > 0) "Review ($count)" else "Review", color = if (count > 0 && !busy) Color.White else Color.Gray)
+            }
         }
     }
 }

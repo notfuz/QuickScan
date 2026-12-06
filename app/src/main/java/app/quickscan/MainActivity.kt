@@ -12,7 +12,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -257,19 +259,15 @@ fun Detail(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(scan.name, maxLines = 1) },
-                navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    IconButton({ renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
-                    IconButton({ exporting = true }) { Icon(Icons.Default.Share, "Export") }
-                    IconButton({ deleting = true }) { Icon(Icons.Default.Delete, "Delete") }
-                },
-            )
+            AppHeader(scan.name, onBack) {
+                IconButton({ renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
+                IconButton({ exporting = true }) { Icon(Icons.Default.Share, "Export") }
+                IconButton({ deleting = true }) { Icon(Icons.Default.Delete, "Delete") }
+            }
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            TabRow(selectedTabIndex = tab) {
+        Column(Modifier.padding(padding).fillMaxSize().padding(top = 8.dp)) {
+            TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
                 listOf("Pages", "Text (OCR)").forEachIndexed { i, label ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
                 }
@@ -278,9 +276,9 @@ fun Detail(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AssistChip(onClick = onEditPages, label = { Text("Edit pages") })
-                AssistChip(onClick = onSign, label = { Text("Sign") })
-                AssistChip(onClick = { moving = true }, label = { Text(scan.folder.ifBlank { "Add to folder" }) })
+                AssistChip(onClick = onEditPages, label = { Text("Edit pages") }, leadingIcon = { Icon(Icons.Default.List, null, Modifier.size(18.dp)) })
+                AssistChip(onClick = onSign, label = { Text("Sign") }, leadingIcon = { Icon(Icons.Default.Create, null, Modifier.size(18.dp)) })
+                AssistChip(onClick = { moving = true }, label = { Text(scan.folder.ifBlank { "Add to folder" }) }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
             }
             if (tab == 0) {
                 key(scan.stamp) { PdfViewer(scan.pdf) }

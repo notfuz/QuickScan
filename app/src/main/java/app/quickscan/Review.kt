@@ -7,6 +7,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,16 +62,16 @@ fun Review(drafts: List<Draft>, onChange: (List<Draft>) -> Unit, onAdd: () -> Un
                     FilterChip(draft.filter == filter, { update(draft.copy(filter = filter)) }, { Text(filter.label) })
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton({ update(draft.copy(turns = (draft.turns + 1) % 4)) }) { Text("Rotate") }
-                TextButton({ update(draft.copy(corners = fullPage)) }) { Text("No crop") }
-                TextButton({
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+                AssistChip({ update(draft.copy(turns = (draft.turns + 1) % 4)) }, { Text("Rotate") }, leadingIcon = { Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)) })
+                AssistChip({ update(draft.copy(corners = fullPage)) }, { Text("No crop") }, leadingIcon = { Icon(Icons.Default.Close, null, Modifier.size(18.dp)) })
+                AssistChip({
                     draft.file.delete()
                     onChange(drafts.filterIndexed { n, _ -> n != i })
-                }) { Text("Remove") }
-                TextButton(onAdd) { Text("Add page") }
+                }, { Text("Remove") }, leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)) })
+                AssistChip(onAdd, { Text("Add page") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
             }
-            Button(onSave, Modifier.fillMaxWidth()) { Text("Done") }
+            GradientButton("Done", onSave, Modifier.fillMaxWidth())
         }
     }
 }

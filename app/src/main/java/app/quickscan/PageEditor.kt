@@ -10,7 +10,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,18 +83,20 @@ fun PageEditor(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Edit pages") },
-                navigationIcon = { TextButton(onCancel) { Text("Cancel") } },
-                actions = {
-                    TextButton({ onSave(pages) }, enabled = !busy && error == null && pages.isNotEmpty()) { Text("Save") }
-                },
-            )
+            AppHeader("Edit pages", onCancel) {
+                TextButton(
+                    { onSave(pages) },
+                    enabled = !busy && error == null && pages.isNotEmpty(),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = 0.4f)
+                    ),
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
+            }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ adding = true }, enabled = !busy) { Text("Add pages") }
+                FilledTonalButton({ adding = true }, enabled = !busy) { Text("Add pages") }
                 OutlinedButton({ merging = true }, enabled = !busy && others.isNotEmpty()) { Text("Merge a scan") }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
@@ -101,11 +109,11 @@ fun PageEditor(
                                 BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 8 })
                             }
                             thumb?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp, 90.dp)) }
-                            Text("Page ${i + 1}", Modifier.weight(1f).padding(start = 12.dp))
-                            Column(horizontalAlignment = Alignment.End) {
-                                TextButton({ swap(i, i - 1) }, enabled = i > 0) { Text("Up") }
-                                TextButton({ swap(i, i + 1) }, enabled = i < pages.lastIndex) { Text("Down") }
-                                TextButton({ pages = pages - file }, enabled = pages.size > 1) { Text("Remove") }
+                            Text("Page ${i + 1}", Modifier.weight(1f).padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
+                            Row {
+                                IconButton({ swap(i, i - 1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, "Move up") }
+                                IconButton({ swap(i, i + 1) }, enabled = i < pages.lastIndex) { Icon(Icons.Default.KeyboardArrowDown, "Move down") }
+                                IconButton({ pages = pages - file }, enabled = pages.size > 1) { Icon(Icons.Default.Delete, "Remove") }
                             }
                         }
                     }
