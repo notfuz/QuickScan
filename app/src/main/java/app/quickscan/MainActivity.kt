@@ -104,9 +104,13 @@ fun App(activity: ComponentActivity) {
     fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     suspend fun reload() { scans = withContext(Dispatchers.IO) { store.list() } }
     LaunchedEffect(Unit) { reload() }
+    val latestScans by rememberUpdatedState(scans)
     LaunchedEffect(session.pc) {
         while (session.pc != null) {
-            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && session.poll(store) > 0) reload()
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (session.poll(store) > 0) reload()
+                session.sync(latestScans)
+            }
             delay(5000)
         }
     }
@@ -378,7 +382,7 @@ fun App(activity: ComponentActivity) {
             onEditPages = { editing = true },
             onSign = { signing = true },
             canSend = session.pc != null,
-            onSendPc = { scope.launch { session.sendFile(current.pdf, current.name + ".pdf"); toast(session.log.firstOrNull().orEmpty()) } },
+            onSendPc = { scope.launch { toast(session.sendScans(listOf(current))) } },
             onMove = { scope.launch { withContext(Dispatchers.IO) { store.move(current, it) }; reload() } },
             onRename = { scope.launch { withContext(Dispatchers.IO) { store.rename(current, it) }; reload() } },
             onSaveText = {

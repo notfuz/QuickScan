@@ -195,10 +195,10 @@ fun Main(
         Column(Modifier.padding(bottom = padding.calculateBottomPadding()).fillMaxSize()) {
             if (selecting) {
                 AppHeader("${chosen.size} selected", onClearChosen) {
-                    TextButton(onChooseAll, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("All") }
-                    if (canSend) TextButton(onSendChosen, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("To PC") }
+                    IconButton(onChooseAll) { GlyphIcon(Glyph.GRID, tint = Color.White) }
+                    if (canSend) IconButton(onSendChosen) { GlyphIcon(Glyph.MONITOR, tint = Color.White) }
                     IconButton(onShareChosen) { Icon(Icons.Default.Share, "Share") }
-                    TextButton(onMoveChosen, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Folder") }
+                    IconButton(onMoveChosen) { GlyphIcon(Glyph.FOLDER, tint = Color.White) }
                     IconButton(onDeleteChosen) { Icon(Icons.Default.Delete, "Delete") }
                 }
             }

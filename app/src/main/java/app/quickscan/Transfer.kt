@@ -79,8 +79,21 @@ object Net {
         return try { c.responseCode == 200 } finally { c.disconnect() }
     }
 
-    fun upload(pc: Pc, name: String, input: InputStream) {
-        val c = open(pc.host, pc.port, "/api/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8"), "POST", pc.token)
+    /** Tells the PC how many scans are waiting and returns its answer: "on", "off" or "ask". */
+    fun syncStatus(pc: Pc, pending: Int): String {
+        val c = open(pc.host, pc.port, "/api/sync", "POST", pc.token)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(JSONObject().put("pending", pending).toString().toByteArray()) }
+            return JSONObject(c.checked()).optString("mode", "ask")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun upload(pc: Pc, name: String, input: InputStream, sync: Boolean = false) {
+        val c = open(pc.host, pc.port, "/api/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8") + if (sync) "&sync=1" else "", "POST", pc.token)
         try {
             c.doOutput = true
             c.setChunkedStreamingMode(64 * 1024)
@@ -128,10 +141,15 @@ class PcSession(private val context: Context) {
     var online by mutableStateOf<Boolean?>(null)
         private set
     val log = mutableStateListOf<String>()
+    private var syncing = false
+    var syncInfo by mutableStateOf("")
+        private set
 
     private fun load(): Pc? {
         val host = prefs.getString("host", null) ?: return null
         val token = prefs.getString("token", null) ?: return null
+        // A pairing made before catch-up existed only syncs scans made from now on.
+        if (!prefs.contains("pairedAt")) prefs.edit().putLong("pairedAt", System.currentTimeMillis()).apply()
         return Pc(host, prefs.getInt("port", 47653), token, prefs.getString("name", host).orEmpty())
     }
 
@@ -149,7 +167,7 @@ class PcSession(private val context: Context) {
 
     suspend fun pair(host: String, port: Int, code: String): String = withContext(Dispatchers.IO) {
         val found = Net.pair(host, port, code.trim(), Build.MODEL ?: "Android phone")
-        prefs.edit().putString("host", found.host).putInt("port", found.port).putString("token", found.token).putString("name", found.name).apply()
+        prefs.edit().putLong("pairedAt", System.currentTimeMillis()).putStringSet("synced", emptySet()).putString("host", found.host).putInt("port", found.port).putString("token", found.token).putString("name", found.name).apply()
         pc = found
         online = true
         note("Connected to ${found.name}")
@@ -178,8 +196,56 @@ class PcSession(private val context: Context) {
             val before = log.firstOrNull()
             sendFile(scan.pdf, scan.name + ".pdf")
             if (log.firstOrNull()?.startsWith("Could not") == true && log.firstOrNull() != before) failed++
+            else markSynced(listOf(scan.dir.name))
         }
         return if (failed == 0) "Sent ${scans.size} to ${pc?.name ?: "PC"}" else "$failed of ${scans.size} could not be sent"
+    }
+
+    private fun markSynced(ids: Collection<String>) {
+        val done = prefs.getStringSet("synced", emptySet()).orEmpty().toMutableSet()
+        done.addAll(ids)
+        prefs.edit().putStringSet("synced", done).apply()
+    }
+
+    /**
+     * Catch-up: tells the PC how many scans made since pairing it has not received yet.
+     * The PC decides (it may ask its user first); when it answers "on" the scans are sent.
+     */
+    suspend fun sync(scans: List<Scan>): Int = withContext(Dispatchers.IO) {
+        val p = pc ?: return@withContext 0
+        if (syncing) return@withContext 0
+        val done = prefs.getStringSet("synced", emptySet()).orEmpty()
+        val since = prefs.getLong("pairedAt", Long.MAX_VALUE)
+        val pending = scans.filter { it.created >= since && it.folder != "From PC" && it.dir.name !in done && it.pdf.exists() }
+        if (pending.isEmpty()) {
+            syncInfo = ""
+            return@withContext 0
+        }
+        syncing = true
+        var sent = 0
+        try {
+            val mode = Net.syncStatus(p, pending.size)
+            syncInfo = when (mode) {
+                "on" -> "Sending ${pending.size} new ${if (pending.size == 1) "scan" else "scans"}..."
+                "off" -> "${pending.size} new ${if (pending.size == 1) "scan is" else "scans are"} not on your PC. Automatic transfer is turned off in QuickScan for Desktop settings."
+                else -> "${pending.size} new ${if (pending.size == 1) "scan is" else "scans are"} waiting. Your PC will ask whether to transfer them."
+            }
+            if (mode == "on") {
+                for (scan in pending) {
+                    Net.upload(p, scan.name + ".pdf", scan.pdf.inputStream(), sync = true)
+                    markSynced(listOf(scan.dir.name))
+                    sent++
+                }
+            }
+            online = true
+            if (sent == pending.size) syncInfo = ""
+        } catch (e: Exception) {
+            online = false
+        } finally {
+            syncing = false
+        }
+        if (sent > 0) note("Sent $sent new ${if (sent == 1) "scan" else "scans"} to ${p.name}")
+        sent
     }
 
     suspend fun sendFile(file: File, name: String) = sendStream(name) { file.inputStream() }
@@ -330,6 +396,7 @@ fun TransferScreen(
                                 )
                                 GradientButton("Send a scan", { picked = emptySet(); choosing = true }, Modifier.fillMaxWidth())
                                 OutlinedButton({ picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Send other files") }
+                                if (session.syncInfo.isNotEmpty()) Text(session.syncInfo, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                                 Text("Files you send from the PC arrive while this app is open. PDFs and pictures go into your library under From PC.", style = MaterialTheme.typography.bodySmall)
                                 Row {
                                     TextButton({ scope.launch { session.refresh() } }) { Text("Check connection") }
