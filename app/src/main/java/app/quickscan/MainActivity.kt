@@ -52,29 +52,72 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun FolderDialog(initial: String, folders: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Folder") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("New or existing name") }, singleLine = true)
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    folders.forEach { FilterChip(name == it, { name = it }, { Text(it) }) }
+                }
+            }
+        },
+        confirmButton = { TextButton({ onPick(name) }) { Text("Move") } },
+        dismissButton = { TextButton({ onPick("") }) { Text("No folder") } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun App(activity: ComponentActivity) {
     val context = LocalContext.current
     val store = remember { ScanStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("camera", android.content.Context.MODE_PRIVATE) }
     var scans by remember { mutableStateOf(emptyList<Scan>()) }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Scan?>(null) }
     var folder by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(NavTab.HOME) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
     var editing by remember { mutableStateOf(false) }
     var signing by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanStart by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var startTab by remember { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf<ToolId?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var failedDrafts by remember { mutableStateOf(emptyList<Draft>()) }
+    var failedPost by remember { mutableStateOf(Post.NONE) }
 
     fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     suspend fun reload() { scans = withContext(Dispatchers.IO) { store.list() } }
     LaunchedEffect(Unit) { reload() }
 
-    var scanning by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    fun send(targets: List<Scan>, format: Format) {
+        if ((format == Format.TXT || format == Format.DOCX) && targets.any { it.text.isBlank() }) {
+            toast("No text found yet")
+            return
+        }
+        scope.launch {
+            try {
+                val files = withContext(Dispatchers.IO) { targets.flatMap { export(context, it, format) } }
+                context.startActivity(shareIntent(context, files, format))
+            } catch (e: Exception) {
+                toast("Export failed: ${e.message}")
+            }
+        }
+    }
 
-    var failure by remember { mutableStateOf<String?>(null) }
-    var failedDrafts by remember { mutableStateOf(emptyList<Draft>()) }
-
-    fun finishScan(drafts: List<Draft>) {
+    fun finishScan(drafts: List<Draft>, post: Post) {
         scanning = false
+        scanStart = null
         saving = true
         scope.launch {
             var step = "preparing the pages"
@@ -84,8 +127,12 @@ fun App(activity: ComponentActivity) {
                 step = "creating the PDF"
                 val dir = withContext(Dispatchers.IO) { store.save(pages) }
                 saved = true
-                saving = false
                 reload()
+                if (post != Post.TEXT && post != Post.WORD) saving = false
+                if (post == Post.SIGN) {
+                    selected = scans.firstOrNull { it.dir == dir }
+                    signing = selected != null
+                }
                 step = "reading the text (the PDF is saved)"
                 withContext(Dispatchers.IO) {
                     store.recognise(dir, pages.map { Uri.fromFile(it) })
@@ -93,16 +140,65 @@ fun App(activity: ComponentActivity) {
                     pages.forEach { it.delete() }
                 }
                 reload()
+                val scan = scans.firstOrNull { it.dir == dir }
+                saving = false
+                if (scan != null) {
+                    when (post) {
+                        Post.TEXT -> { startTab = 1; selected = scan }
+                        Post.WORD -> send(listOf(scan), Format.DOCX)
+                        else -> {}
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 failedDrafts = if (saved) emptyList() else drafts
+                failedPost = post
                 failure = "Failed while $step.\n${e.javaClass.simpleName}: ${e.message}"
             } finally {
                 saving = false
             }
         }
     }
+
+    fun startCamera(mode: Mode?, start: String? = null) {
+        if (mode != null) prefs.edit().putString("mode", mode.name).apply()
+        scanStart = start
+        scanning = true
+    }
+
+    fun runDocTool(tool: ToolId, scan: Scan) {
+        when (tool) {
+            ToolId.TO_WORD -> send(listOf(scan), Format.DOCX)
+            ToolId.TO_JPG -> send(listOf(scan), Format.JPG)
+            ToolId.TO_PNG -> send(listOf(scan), Format.PNG)
+            ToolId.TO_TXT -> send(listOf(scan), Format.TXT)
+            ToolId.TO_PDF -> send(listOf(scan), Format.PDF)
+            ToolId.EDIT_PAGES, ToolId.MERGE -> { selected = scan; editing = true }
+            ToolId.SIGN -> { selected = scan; signing = true }
+            else -> {}
+        }
+    }
+
+    fun onTool(tool: ToolId) {
+        when (tool) {
+            ToolId.SMART -> startCamera(Mode.SINGLE)
+            ToolId.BATCH -> startCamera(Mode.BATCH)
+            ToolId.ID -> startCamera(Mode.ID)
+            ToolId.TEXT -> startCamera(Mode.TEXT)
+            ToolId.TIMESTAMP -> startCamera(Mode.TIMESTAMP)
+            ToolId.CODE -> startCamera(Mode.CODE)
+            ToolId.SCAN_WORD -> startCamera(Mode.WORD)
+            ToolId.IMPORT_IMAGES -> startCamera(null, "images")
+            ToolId.IMPORT_FILES -> startCamera(null, "files")
+            ToolId.FOLDERS -> tab = NavTab.FILES
+            ToolId.SEARCH -> tab = NavTab.HOME
+            else -> picking = tool
+        }
+    }
+
+    val folders = scans.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
+    val chosenScans = scans.filter { it.dir.name in chosen }
 
     failure?.let { message ->
         val clipboard = LocalClipboardManager.current
@@ -114,31 +210,63 @@ fun App(activity: ComponentActivity) {
                 Row {
                     TextButton({ clipboard.setText(AnnotatedString(message)) }) { Text("Copy error") }
                     if (failedDrafts.isNotEmpty()) {
-                        TextButton({ failure = null; finishScan(failedDrafts) }) { Text("Try again") }
+                        TextButton({ failure = null; finishScan(failedDrafts, failedPost) }) { Text("Try again") }
                     }
                     TextButton({ failure = null; failedDrafts = emptyList() }) { Text("Close") }
                 }
             },
         )
     }
-
-    fun send(scan: Scan, format: Format) {
-        if ((format == Format.TXT || format == Format.DOCX) && scan.text.isBlank()) {
-            toast("No text found yet")
-            return
-        }
-        scope.launch {
-            try {
-                val files = withContext(Dispatchers.IO) { export(context, scan, format) }
-                context.startActivity(shareIntent(context, files, format))
-            } catch (e: Exception) {
-                toast("Export failed: ${e.message}")
+    picking?.let { tool ->
+        ModalBottomSheet(onDismissRequest = { picking = null }) {
+            Text("${tool.label}: choose a document", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+            if (scans.isEmpty()) Text("No documents yet.", Modifier.padding(16.dp))
+            LazyColumn {
+                items(scans, key = { it.dir.name }) { scan ->
+                    ListItem(
+                        headlineContent = { Text(scan.name) },
+                        supportingContent = { Text(dateText(scan.created)) },
+                        modifier = Modifier.clickable { picking = null; runDocTool(tool, scan) },
+                    )
+                }
             }
         }
     }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete ${chosen.size} selected?") },
+            confirmButton = {
+                TextButton({
+                    deleting = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) { chosenScans.forEach { store.delete(it) } }
+                        chosen = emptySet()
+                        reload()
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
+        )
+    }
+    if (moving) {
+        FolderDialog("", folders, onPick = { name ->
+            moving = false
+            scope.launch {
+                withContext(Dispatchers.IO) { chosenScans.forEach { store.move(it, name) } }
+                chosen = emptySet()
+                reload()
+            }
+        }, onDismiss = { moving = false })
+    }
 
     if (scanning) {
-        ScanFlow(activity, onCancel = { scanning = false }, onDone = { finishScan(it) })
+        ScanFlow(
+            activity,
+            onCancel = { scanning = false; scanStart = null },
+            onDone = { drafts, post -> finishScan(drafts, post) },
+            start = scanStart,
+        )
         return
     }
     if (saving) {
@@ -147,7 +275,6 @@ fun App(activity: ComponentActivity) {
     }
 
     val current = scans.firstOrNull { it.dir == selected?.dir }
-    val folders = scans.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
 
     /** Rewrites a saved scan, then refreshes its text if the pages themselves changed. */
     fun applyPages(scan: Scan, pages: List<File>, reread: Boolean) {
@@ -193,8 +320,9 @@ fun App(activity: ComponentActivity) {
         Detail(
             scan = current,
             folders = folders,
-            onBack = { selected = null },
-            onExport = { send(current, it) },
+            startTab = startTab,
+            onBack = { selected = null; startTab = 0 },
+            onExport = { send(listOf(current), it) },
             onEditPages = { editing = true },
             onSign = { signing = true },
             onMove = { scope.launch { withContext(Dispatchers.IO) { store.move(current, it) }; reload() } },
@@ -210,6 +338,7 @@ fun App(activity: ComponentActivity) {
                 scope.launch {
                     withContext(Dispatchers.IO) { store.delete(current) }
                     selected = null
+                    startTab = 0
                     reload()
                 }
             },
@@ -217,20 +346,26 @@ fun App(activity: ComponentActivity) {
         return
     }
 
-    val activeFolder = folder?.takeIf { it in folders }
-    Home(
-        scans = scans.filter {
-            (activeFolder == null || it.folder == activeFolder) &&
-                (it.name.contains(query, ignoreCase = true) || it.text.contains(query, ignoreCase = true))
-        },
-        total = scans.size,
-        folders = folders,
-        folder = activeFolder,
+    Main(
+        scans = scans,
+        tab = tab,
+        onTab = { tab = it },
         query = query,
         onQuery = { query = it },
+        folder = folder?.takeIf { it in folders },
+        folders = folders,
         onFolder = { folder = it },
+        chosen = chosen,
+        onToggle = { s -> chosen = if (s.dir.name in chosen) chosen - s.dir.name else chosen + s.dir.name },
+        onChooseAll = { chosen = scans.map { it.dir.name }.toSet() },
+        onClearChosen = { chosen = emptySet() },
         onOpen = { selected = it },
-        onScan = { scanning = true },
+        onShare = { send(listOf(it), Format.PDF) },
+        onShareChosen = { send(chosenScans, Format.PDF) },
+        onMoveChosen = { moving = true },
+        onDeleteChosen = { deleting = true },
+        onTool = { onTool(it) },
+        onNewScan = { startCamera(null) },
     )
 }
 
@@ -239,6 +374,7 @@ fun App(activity: ComponentActivity) {
 fun Detail(
     scan: Scan,
     folders: List<String>,
+    startTab: Int,
     onBack: () -> Unit,
     onExport: (Format) -> Unit,
     onEditPages: () -> Unit,
@@ -248,7 +384,7 @@ fun Detail(
     onSaveText: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember(scan.dir) { mutableIntStateOf(startTab) }
     var exporting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -310,21 +446,7 @@ fun Detail(
         }
     }
     if (moving) {
-        var name by remember { mutableStateOf(scan.folder) }
-        AlertDialog(
-            onDismissRequest = { moving = false },
-            title = { Text("Folder") },
-            text = {
-                Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("New or existing name") }, singleLine = true)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                        folders.forEach { FilterChip(name == it, { name = it }, { Text(it) }) }
-                    }
-                }
-            },
-            confirmButton = { TextButton({ moving = false; onMove(name) }) { Text("Move") } },
-            dismissButton = { TextButton({ moving = false; onMove("") }) { Text("No folder") } },
-        )
+        FolderDialog(scan.folder, folders, onPick = { moving = false; onMove(it) }, onDismiss = { moving = false })
     }
     if (renaming) {
         var name by remember { mutableStateOf(scan.name) }

@@ -1,13 +1,20 @@
 package app.quickscan
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.MediaActionSound
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -15,24 +22,42 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,48 +71,99 @@ private fun newPhoto(activity: ComponentActivity): File =
 
 private fun draftFor(file: File) = Draft(file, detectCorners(loadPhoto(file, 1000)) ?: fullPage)
 
-@Composable
-private fun CamChip(on: Boolean, label: String, onClick: () -> Unit) {
-    FilterChip(
-        selected = on,
-        onClick = onClick,
-        label = { Text(label) },
-        colors = FilterChipDefaults.filterChipColors(
-            labelColor = Color.White,
-            selectedContainerColor = Color(0xFF5B4BE1),
-            selectedLabelColor = Color.White,
-        ),
-    )
+/** Copies a picked image or PDF into the cache and turns it into page drafts. */
+private fun importUri(activity: ComponentActivity, uri: Uri): List<Draft> {
+    val type = activity.contentResolver.getType(uri).orEmpty()
+    val file = newPhoto(activity)
+    activity.contentResolver.openInputStream(uri)?.use { source -> file.outputStream().use { source.copyTo(it) } }
+        ?: error("Cannot read file")
+    if (type == "application/pdf") {
+        try {
+            return (0 until pageCount(file)).map { i ->
+                val page = newPhoto(activity)
+                val bitmap = renderPage(file, i, 1654)
+                page.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                bitmap.recycle()
+                Draft(page, fullPage, Filter.ORIGINAL)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+    return listOf(draftFor(file))
 }
 
-/** Camera, then review. Manual single-page capture is the default. */
+/** Camera, then review. The last mode and camera settings are remembered. */
 @Composable
-fun ScanFlow(activity: ComponentActivity, onCancel: () -> Unit, onDone: (List<Draft>) -> Unit) {
+fun ScanFlow(
+    activity: ComponentActivity,
+    onCancel: () -> Unit,
+    onDone: (List<Draft>, Post) -> Unit,
+    modes: List<Mode> = Mode.entries,
+    persist: Boolean = true,
+    start: String? = null,
+) {
+    val prefs = remember { activity.getSharedPreferences("camera", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
     var drafts by remember { mutableStateOf(emptyList<Draft>()) }
+    var idPending by remember { mutableStateOf(emptyList<Draft>()) }
     var reviewing by remember { mutableStateOf(false) }
-    var batch by remember { mutableStateOf(false) }
-    var auto by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(modes.firstOrNull { it.name == prefs.getString("mode", null) } ?: modes.first()) }
+    var pillBatch by remember { mutableStateOf(prefs.getBoolean("pill", false)) }
+    var cam by remember { mutableStateOf(loadCam(prefs)) }
     remember { OpenCVLoader.initLocal() }
-    BackHandler {
-        if (reviewing) reviewing = false else if (drafts.isEmpty()) onCancel() else confirmExit = true
-    }
+    val batch = mode.fixedBatch ?: pillBatch
+
+    fun exit() { if (drafts.isEmpty() && idPending.isEmpty()) onCancel() else confirmExit = true }
+    BackHandler { if (reviewing) reviewing = false else exit() }
 
     if (reviewing && drafts.isNotEmpty()) {
-        Review(drafts, onChange = { drafts = it }, onAdd = { batch = true; reviewing = false }, onSave = { onDone(drafts) })
+        Review(drafts, onChange = { drafts = it }, onAdd = { reviewing = false }, onSave = { onDone(drafts, mode.post) })
     } else {
         CameraScreen(
             activity = activity,
+            modes = modes,
+            mode = mode,
+            onMode = {
+                idPending.forEach { p -> p.file.delete() }
+                idPending = emptyList()
+                mode = it
+                if (persist) prefs.edit().putString("mode", it.name).apply()
+            },
+            pillBatch = batch,
+            onPill = { pillBatch = it; if (persist) prefs.edit().putBoolean("pill", it).apply() },
+            cam = cam,
+            onCam = { cam = it; if (persist) saveCam(prefs, it) },
             count = drafts.size,
-            batch = batch,
-            auto = auto,
-            onBatch = { batch = it },
-            onAuto = { auto = it },
-            onPages = { added ->
-                drafts = drafts + added
-                if (!batch || added.size > 1) reviewing = true
+            hint = if (mode == Mode.ID) (if (idPending.isEmpty()) "Front of the card" else "Now the back") else null,
+            start = start,
+            onPages = { added0 ->
+                val added = if (mode.timestamp) added0.map { it.copy(timestamp = true) } else added0
+                if (mode == Mode.ID) {
+                    val all = idPending + added
+                    if (all.size >= 2) {
+                        idPending = emptyList()
+                        all.drop(2).forEach { it.file.delete() }
+                        scope.launch {
+                            try {
+                                val sheet = withContext(Dispatchers.IO) { composeId(activity, all[0], all[1]) }
+                                drafts = drafts + sheet
+                                reviewing = true
+                            } catch (e: Exception) {
+                                Toast.makeText(activity, "ID page failed: ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } else {
+                        idPending = all
+                    }
+                } else {
+                    drafts = drafts + added
+                    if (!batch || added.size > 1) reviewing = true
+                }
             },
             onReview = { reviewing = true },
+            onClose = { exit() },
         )
     }
 
@@ -95,42 +171,108 @@ fun ScanFlow(activity: ComponentActivity, onCancel: () -> Unit, onDone: (List<Dr
         AlertDialog(
             onDismissRequest = { confirmExit = false },
             title = { Text("Discard these pages?") },
-            confirmButton = { TextButton({ drafts.forEach { it.file.delete() }; onCancel() }) { Text("Discard") } },
+            confirmButton = {
+                TextButton({
+                    drafts.forEach { it.file.delete() }
+                    idPending.forEach { it.file.delete() }
+                    onCancel()
+                }) { Text("Discard") }
+            },
             dismissButton = { TextButton({ confirmExit = false }) { Text("Keep") } },
         )
     }
 }
 
 @Composable
+private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) Color(0xFF5B4BE1) else Color(0x33FFFFFF))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Alignment.Center,
+    ) { Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun SpiritLevel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var tilt by remember { mutableStateOf(Offset.Zero) }
+    DisposableEffect(Unit) {
+        val manager = context.getSystemService(SensorManager::class.java)
+        val sensor = manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) { tilt = Offset(event.values[0], -event.values[1]) }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        if (manager != null && sensor != null) manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        onDispose { manager?.unregisterListener(listener) }
+    }
+    val level = tilt.getDistance() < 0.7f
+    Canvas(modifier.size(84.dp)) {
+        val r = size.minDimension / 2
+        drawCircle(Color.White.copy(alpha = 0.7f), r, center, style = Stroke(3f))
+        drawCircle(Color.White.copy(alpha = 0.4f), r / 4, center, style = Stroke(2f))
+        var d = tilt * (r / 5f)
+        if (d.getDistance() > r * 0.8f) d = d * (r * 0.8f / d.getDistance())
+        drawCircle(if (level) Color(0xFF2BD4A8) else Color(0xFFFFB020), r / 5, center + d)
+    }
+}
+
+@Composable
 private fun CameraScreen(
     activity: ComponentActivity,
+    modes: List<Mode>,
+    mode: Mode,
+    onMode: (Mode) -> Unit,
+    pillBatch: Boolean,
+    onPill: (Boolean) -> Unit,
+    cam: CamPrefs,
+    onCam: (CamPrefs) -> Unit,
     count: Int,
-    batch: Boolean,
-    auto: Boolean,
-    onBatch: (Boolean) -> Unit,
-    onAuto: (Boolean) -> Unit,
+    hint: String?,
+    start: String?,
     onPages: (List<Draft>) -> Unit,
     onReview: () -> Unit,
+    onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var allowed by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     var busy by remember { mutableStateOf(false) }
-    var torch by remember { mutableStateOf(false) }
     var outline by remember { mutableStateOf<List<Float>?>(null) }
+    var code by remember { mutableStateOf<String?>(null) }
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
-    val capture = remember {
-        ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+    var torchMenu by remember { mutableStateOf(false) }
+    var qualityMenu by remember { mutableStateOf(false) }
+    var settingsMenu by remember { mutableStateOf(false) }
+    val capture = remember(cam.quality) {
+        ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).apply {
+            val size = cam.quality.size
+            setResolutionSelector(
+                ResolutionSelector.Builder().setResolutionStrategy(
+                    if (size == null) ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
+                    else ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                ).build()
+            )
+        }.build()
     }
     val previewView = remember { PreviewView(activity).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
     val worker = remember { Executors.newSingleThreadExecutor() }
+    val barcodes = remember { BarcodeScanning.getClient() }
+    val sound = remember { MediaActionSound() }
+    val clipboard = LocalClipboardManager.current
 
     fun fail(message: String?) = Toast.makeText(activity, "Camera: $message", Toast.LENGTH_LONG).show()
+
+    val autoNow by rememberUpdatedState(cam.auto && mode != Mode.CODE)
+    val modeNow by rememberUpdatedState(mode)
+    val codeNow by rememberUpdatedState(code)
+    val soundNow by rememberUpdatedState(cam.sound)
 
     fun take() {
         if (busy) return
         busy = true
+        if (soundNow) sound.play(MediaActionSound.SHUTTER_CLICK)
         val file = newPhoto(activity)
         capture.takePicture(
             ImageCapture.OutputFileOptions.Builder(file).build(),
@@ -155,21 +297,14 @@ private fun CameraScreen(
             },
         )
     }
+    val takeNow by rememberUpdatedState(::take)
 
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    fun importAll(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         busy = true
         scope.launch {
             try {
-                onPages(withContext(Dispatchers.IO) {
-                    uris.map { uri ->
-                        val file = newPhoto(activity)
-                        val input = activity.contentResolver.openInputStream(uri) ?: error("Cannot read image")
-                        input.use { source -> file.outputStream().use { source.copyTo(it) } }
-                        draftFor(file)
-                    }
-                })
+                onPages(withContext(Dispatchers.IO) { uris.flatMap { importUri(activity, it) } })
             } catch (e: Exception) {
                 fail(e.message)
             } finally {
@@ -177,12 +312,30 @@ private fun CameraScreen(
             }
         }
     }
-    LaunchedEffect(Unit) { if (!allowed) permission.launch(Manifest.permission.CAMERA) }
 
-    val autoNow by rememberUpdatedState(auto)
-    val takeNow by rememberUpdatedState(::take)
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { importAll(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importAll(it) }
+    fun pickImages() = images.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    fun pickFiles() = files.launch(arrayOf("application/pdf", "image/*"))
 
-    DisposableEffect(allowed) {
+    LaunchedEffect(Unit) {
+        if (!allowed) permission.launch(Manifest.permission.CAMERA)
+        when (start) {
+            "images" -> pickImages()
+            "files" -> pickFiles()
+        }
+    }
+    LaunchedEffect(cam.torch, capture, camera) {
+        capture.flashMode = when (cam.torch) {
+            Torch.ON -> ImageCapture.FLASH_MODE_ON
+            Torch.AUTO -> ImageCapture.FLASH_MODE_AUTO
+            else -> ImageCapture.FLASH_MODE_OFF
+        }
+        camera?.cameraControl?.enableTorch(cam.torch == Torch.STAY)
+    }
+
+    DisposableEffect(allowed, capture) {
         var provider: ProcessCameraProvider? = null
         var disposed = false
         if (allowed) {
@@ -202,6 +355,25 @@ private fun CameraScreen(
                     var smooth: List<Float>? = null
                     var missed = 0
                     analysis.setAnalyzer(worker) { image: ImageProxy ->
+                        if (modeNow == Mode.CODE) {
+                            if (codeNow != null) {
+                                image.close()
+                                return@setAnalyzer
+                            }
+                            val value = try {
+                                image.use {
+                                    val bitmap = rotate(it.toBitmap(), it.imageInfo.rotationDegrees / 90)
+                                    Tasks.await(barcodes.process(InputImage.fromBitmap(bitmap, 0))).firstOrNull()?.rawValue
+                                }
+                            } catch (e: Exception) {
+                                null
+                            }
+                            ContextCompat.getMainExecutor(activity).execute {
+                                outline = null
+                                if (!disposed && value != null && codeNow == null) code = value
+                            }
+                            return@setAnalyzer
+                        }
                         val found = image.use {
                             detectCorners(rotate(it.toBitmap(), it.imageInfo.rotationDegrees / 90))
                         }
@@ -209,11 +381,9 @@ private fun CameraScreen(
                         val still = found != null && previous != null &&
                             found.indices.all { abs(found[it] - previous[it]) < 0.025f }
                         steady = if (still) steady + 1 else 0
-                        // After an auto shot, wait for the page to move away before the next one.
                         if (!still) armed = true
                         last = found
                         val shoot = armed && steady >= 8
-                        // Display only: ease towards new corners and ride out short dropouts.
                         val shownBefore = smooth
                         if (found != null) {
                             missed = 0
@@ -247,26 +417,81 @@ private fun CameraScreen(
             provider?.unbindAll()
         }
     }
-    DisposableEffect(Unit) { onDispose { worker.shutdown() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            worker.shutdown()
+            barcodes.close()
+            sound.release()
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(Color.Black).systemBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CamChip(auto, "Auto capture") { onAuto(!auto) }
-            CamChip(batch, "Batch pages") { onBatch(!batch) }
-            CamChip(torch, "Light") { torch = !torch; camera?.cameraControl?.enableTorch(torch) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+            Spacer(Modifier.weight(1f))
+            Box {
+                Pill("⚡ " + cam.torch.label, cam.torch != Torch.OFF) { torchMenu = true }
+                DropdownMenu(torchMenu, { torchMenu = false }) {
+                    Torch.entries.forEach { t ->
+                        DropdownMenuItem({ Text(t.label, fontWeight = if (t == cam.torch) FontWeight.Bold else null) }, { torchMenu = false; onCam(cam.copy(torch = t)) })
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box {
+                Pill(cam.quality.label, false) { qualityMenu = true }
+                DropdownMenu(qualityMenu, { qualityMenu = false }) {
+                    Quality.entries.forEach { q ->
+                        DropdownMenuItem({ Text(q.label, fontWeight = if (q == cam.quality) FontWeight.Bold else null) }, { qualityMenu = false; onCam(cam.copy(quality = q)) })
+                    }
+                }
+            }
+            Box {
+                IconButton({ settingsMenu = true }) { Icon(Icons.Default.MoreVert, "Settings", tint = Color.White) }
+                DropdownMenu(settingsMenu, { settingsMenu = false }) {
+                    @Composable
+                    fun option(label: String, on: Boolean, change: (Boolean) -> Unit) {
+                        DropdownMenuItem({
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(label, Modifier.weight(1f))
+                                Switch(on, null)
+                            }
+                        }, { change(!on) })
+                    }
+                    option("Auto capture", cam.auto) { onCam(cam.copy(auto = it)) }
+                    option("Grid", cam.grid) { onCam(cam.copy(grid = it)) }
+                    option("Sound", cam.sound) { onCam(cam.copy(sound = it)) }
+                    option("Spirit level", cam.spirit) { onCam(cam.copy(spirit = it)) }
+                }
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             if (allowed) {
                 Box(Modifier.aspectRatio(3f / 4f)) {
                     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
                     Canvas(Modifier.fillMaxSize()) {
-                        outline?.let { c ->
+                        if (cam.grid) {
+                            for (n in 1..2) {
+                                drawLine(Color.White.copy(alpha = 0.5f), Offset(size.width * n / 3, 0f), Offset(size.width * n / 3, size.height), 2f)
+                                drawLine(Color.White.copy(alpha = 0.5f), Offset(0f, size.height * n / 3), Offset(size.width, size.height * n / 3), 2f)
+                            }
+                        }
+                        if (mode != Mode.CODE) outline?.let { c ->
                             val points = List(4) { Offset(c[it * 2] * size.width, c[it * 2 + 1] * size.height) }
                             for (i in 0..3) drawLine(Color(0xFF2BD4A8), points[i], points[(i + 1) % 4], 6f)
                         }
+                    }
+                    if (cam.spirit) SpiritLevel(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+                    val text = hint ?: if (mode == Mode.CODE) "Point at a QR code or barcode" else null
+                    if (text != null) {
+                        Text(
+                            text, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
+                                .clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
             } else {
@@ -274,23 +499,67 @@ private fun CameraScreen(
             }
             if (busy) CircularProgressIndicator()
         }
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !busy,
-            ) { Text("Gallery", color = Color.White) }
-            Box(
-                Modifier.size(76.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
-                    .clip(CircleShape).background(if (allowed && !busy) Color.White else Color.Gray)
-                    .clickable(enabled = allowed && !busy) { take() }
-            )
-            TextButton(onReview, enabled = count > 0 && !busy) {
-                Text(if (count > 0) "Review ($count)" else "Review", color = if (count > 0 && !busy) Color.White else Color.Gray)
+        if (mode.pill) {
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Single", !pillBatch) { onPill(false) }
+                Pill("Batch", pillBatch) { onPill(true) }
             }
         }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            modes.forEach { m ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).then(if (m == mode) Modifier.background(Color(0x33FFFFFF)) else Modifier)
+                        .clickable { onMode(m) }.padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(m.label, color = if (m == mode) Color.White else Color(0xAAFFFFFF), fontWeight = if (m == mode) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), Alignment.CenterStart) {
+                TextButton(onReview, enabled = count > 0 && !busy) {
+                    Text(if (count > 0) "Review ($count)" else "Review", color = if (count > 0 && !busy) Color.White else Color.Gray)
+                }
+            }
+            if (mode == Mode.CODE) {
+                Spacer(Modifier.size(76.dp))
+            } else {
+                Box(
+                    Modifier.size(76.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
+                        .clip(CircleShape).background(if (allowed && !busy) Color.White else Color.Gray)
+                        .clickable(enabled = allowed && !busy) { take() }
+                )
+            }
+            Row(Modifier.weight(1f), Arrangement.End) {
+                TextButton({ pickImages() }, enabled = !busy) { Text("Import\nImages", color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center) }
+                TextButton({ pickFiles() }, enabled = !busy) { Text("Import\nFiles", color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center) }
+            }
+        }
+    }
+
+    code?.let { value ->
+        AlertDialog(
+            onDismissRequest = { code = null },
+            title = { Text("Code found") },
+            text = { Text(value) },
+            confirmButton = {
+                Row {
+                    TextButton({ clipboard.setText(AnnotatedString(value)) }) { Text("Copy") }
+                    if (value.startsWith("http://") || value.startsWith("https://")) {
+                        TextButton({
+                            try {
+                                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+                            } catch (e: Exception) {
+                                fail("No app can open this link")
+                            }
+                        }) { Text("Open") }
+                    }
+                    TextButton({ code = null }) { Text("Close") }
+                }
+            },
+        )
     }
 }

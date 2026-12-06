@@ -6,7 +6,8 @@ A fast, private document scanner for Android. No ads, no accounts, no subscripti
 
 ## Features
 
-- **Capture:** Manual (default) or Auto, Single (default) or Batch, with a live page outline and flashlight
+- **Capture modes:** Single, Batch, ID Cards, Extract Text, To Word, Sign, Timestamp and Scan Code, with the last mode remembered
+- **Camera settings:** quality, torch (On/Off/Auto/Stay on), auto capture, grid, sound and spirit level
 - **Import:** scan photos already in your gallery
 - **Edit before saving:** drag the crop corners, correct camera angle, rotate and remove pages
 - **Filters:** Original, Enhance, Grey and B&W

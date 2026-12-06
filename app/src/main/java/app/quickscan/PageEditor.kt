@@ -69,10 +69,10 @@ fun PageEditor(
     LaunchedEffect(Unit) { load { splitPages(activity, scan) } }
 
     if (adding) {
-        ScanFlow(activity, onCancel = { adding = false }, onDone = { drafts ->
+        ScanFlow(activity, onCancel = { adding = false }, onDone = { drafts, _ ->
             adding = false
             load { renderDrafts(activity, drafts).also { drafts.forEach { d -> d.file.delete() } } }
-        })
+        }, modes = listOf(Mode.SINGLE, Mode.BATCH, Mode.ID), persist = false)
         return
     }
     BackHandler(onBack = onCancel)

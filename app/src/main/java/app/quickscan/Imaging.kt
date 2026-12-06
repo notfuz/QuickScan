@@ -26,7 +26,7 @@ import kotlin.math.sqrt
 enum class Filter(val label: String) { ORIGINAL("Original"), ENHANCE("Enhance"), GREY("Grey"), BW("B&W") }
 
 /** corners: x,y pairs from 0 to 1, ordered top-left, top-right, bottom-right, bottom-left. */
-data class Draft(val file: File, val corners: List<Float>, val filter: Filter = Filter.ENHANCE, val turns: Int = 0)
+data class Draft(val file: File, val corners: List<Float>, val filter: Filter = Filter.ENHANCE, val turns: Int = 0, val timestamp: Boolean = false)
 
 val fullPage = listOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
 
@@ -183,9 +183,51 @@ fun rotate(source: Bitmap, turns: Int): Bitmap =
 /** Applies crop, filter and rotation and writes each finished page to the cache. */
 fun renderDrafts(context: Context, drafts: List<Draft>): List<File> =
     drafts.mapIndexed { i, draft ->
-        val page = rotate(applyFilter(crop(loadPhoto(draft.file, 2200), draft.corners), draft.filter), draft.turns)
+        var page = rotate(applyFilter(crop(loadPhoto(draft.file, 2200), draft.corners), draft.filter), draft.turns)
+        if (draft.timestamp) page = stamped(page)
         File(context.cacheDir, "page-${System.currentTimeMillis()}-$i.jpg").also { file ->
             file.outputStream().use { page.compress(Bitmap.CompressFormat.JPEG, 88, it) }
             page.recycle()
         }
     }
+
+private fun stamped(source: Bitmap): Bitmap {
+    val out = source.copy(Bitmap.Config.ARGB_8888, true)
+    val text = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+    val size = out.width / 28f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = size
+        color = Color.rgb(255, 140, 0)
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setShadowLayer(size / 8, 0f, 0f, Color.BLACK)
+    }
+    Canvas(out).drawText(text, out.width - paint.measureText(text) - size, out.height - size, paint)
+    return out
+}
+
+/** Puts the front and back of an ID card on one A4 page. */
+fun composeId(context: Context, front: Draft, back: Draft): Draft {
+    val sides = renderDrafts(context, listOf(front.copy(timestamp = false), back.copy(timestamp = false)))
+    val w = 1240
+    val h = 1754
+    val sheet = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(sheet)
+    canvas.drawColor(Color.WHITE)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    sides.forEachIndexed { i, file ->
+        val card = BitmapFactory.decodeFile(file.path) ?: error("Cannot read card")
+        val scale = minOf(900f / card.width, 600f / card.height)
+        val cw = card.width * scale
+        val ch = card.height * scale
+        val cy = if (i == 0) 520f else 1230f
+        canvas.drawBitmap(card, null, android.graphics.RectF(w / 2f - cw / 2, cy - ch / 2, w / 2f + cw / 2, cy + ch / 2), paint)
+        card.recycle()
+        file.delete()
+    }
+    front.file.delete()
+    back.file.delete()
+    val out = File(context.cacheDir, "id-${System.nanoTime()}.jpg")
+    out.outputStream().use { sheet.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+    sheet.recycle()
+    return Draft(out, fullPage, Filter.ORIGINAL)
+}
