@@ -347,9 +347,9 @@ private fun MoreTab(scans: List<Scan>, computer: String, onComputer: () -> Unit)
                         }, enabled = !updates.checking) { Text(if (updates.checking) "Checking..." else "Check now") }
                         if (updates.latest != null) GradientButton("View release", { updates.open(context) }, compact = true)
                     }
-                    Row(Modifier.fillMaxWidth().clickable { updates.setAuto(!updates.auto) }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { updates.setAutomatic(!updates.auto) }, verticalAlignment = Alignment.CenterVertically) {
                         Text("Check automatically", Modifier.weight(1f))
-                        Switch(updates.auto, { updates.setAuto(it) })
+                        Switch(updates.auto, { updates.setAutomatic(it) })
                     }
                     Text(
                         "Only asks GitHub for the latest release number. Nothing is downloaded or installed for you.",

@@ -50,7 +50,7 @@ class UpdateState(context: Context) {
         latest = if (v != null && u != null && Versions.isTrustedLink(u) && Versions.isNewer(v, current)) Release(v, u) else null
     }
 
-    fun setAuto(on: Boolean) {
+    fun setAutomatic(on: Boolean) {
         auto = on
         prefs.edit().putBoolean("auto", on).apply()
     }
