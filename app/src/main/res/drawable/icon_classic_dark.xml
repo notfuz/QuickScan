@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/icon_cdark_back" />
+    <item android:drawable="@drawable/icon_cdark_front" />
+</layer-list>

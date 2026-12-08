@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -75,8 +76,7 @@ fun dateText(ms: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIU
 @Composable
 private fun Header(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-            .background(brand).statusBarsPadding().padding(20.dp),
+        Modifier.fillMaxWidth().headerLook().statusBarsPadding().padding(20.dp),
         content = content,
     )
 }
@@ -92,7 +92,7 @@ private fun Tile(glyph: Glyph, label: String, modifier: Modifier = Modifier, onC
         modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
+        Box(Modifier.size(56.dp).clip(LocalQs.current.tileShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
             GlyphIcon(glyph, size = 26.dp, tint = MaterialTheme.colorScheme.onSecondaryContainer)
         }
         Text(label, Modifier.padding(top = 6.dp), fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2)
@@ -172,13 +172,16 @@ fun Main(
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
             if (!selecting && (tab == NavTab.HOME || tab == NavTab.FILES)) {
+                val qs = LocalQs.current
                 Row(
-                    Modifier.clip(RoundedCornerShape(50)).background(brand).clickable(onClick = onNewScan)
+                    Modifier.clip(qs.buttonShape).background(qs.buttonBrush)
+                        .then(if (qs.flat) Modifier.border(2.dp, qs.colors.onSurface, qs.buttonShape) else Modifier)
+                        .clickable(onClick = onNewScan)
                         .padding(horizontal = 32.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Add, null, tint = Color.White)
-                    Text("  New scan", color = Color.White, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Add, null, tint = qs.onButton)
+                    Text("  New scan", color = qs.onButton, fontWeight = FontWeight.Bold, fontFamily = qs.titleFont)
                 }
             }
         },
@@ -314,6 +317,16 @@ private fun MoreTab(scans: List<Scan>, computer: String, onComputer: () -> Unit)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text("Computer", fontWeight = FontWeight.Bold)
                     Text(computer, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        val openThemes = LocalOpenThemes.current
+        ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = openThemes)) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphIcon(Glyph.PICTURE_DOC, size = 28.dp)
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text("Theme", fontWeight = FontWeight.Bold)
+                    Text(LocalQs.current.look.label, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

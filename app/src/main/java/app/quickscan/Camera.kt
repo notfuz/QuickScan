@@ -188,7 +188,7 @@ fun ScanFlow(
 @Composable
 private fun Pill(text: String, on: Boolean, glyph: Glyph? = null, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(if (on) Color(0xFF5B4BE1) else Color(0x33FFFFFF))
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) LocalQs.current.accent else Color(0x33FFFFFF))
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

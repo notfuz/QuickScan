@@ -45,10 +45,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { QuickScanTheme { App(this) } }
+        setContent {
+            val activity = this@MainActivity
+            var look by remember { mutableStateOf(LookStore.load(activity)) }
+            // 0 = closed, 1 = first-run picker (no cancel), 2 = opened from More (can cancel)
+            var picker by remember { mutableIntStateOf(if (LookStore.chosen(activity)) 0 else 1) }
+            QuickScanTheme(look) {
+                CompositionLocalProvider(LocalOpenThemes provides { picker = 2 }) {
+                    Box(Modifier.fillMaxSize()) {
+                        App(activity)
+                        if (picker != 0) {
+                            ThemePicker(look, cancellable = picker == 2, onUse = {
+                                look = it
+                                LookStore.save(activity, it)
+                                picker = 0
+                            }, onCancel = { picker = 0 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Switch the launcher icon to match the chosen look once the app is out of sight.
+    override fun onStop() {
+        super.onStop()
+        LookStore.syncIcon(this)
     }
 }
 

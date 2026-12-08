@@ -9,8 +9,24 @@
         android:allowBackup="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
+        <!-- Launcher entries. MainActivity carries the original icon and is enabled from the start. The two below
+             are switched on by LookStore when the person picks a look with a different icon. Exactly one is enabled. -->
         <activity android:name=".MainActivity" android:exported="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait" android:icon="@drawable/icon">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".NightLauncher" android:exported="true" android:enabled="false"
+            android:screenOrientation="portrait" android:icon="@drawable/icon_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ClassicDarkLauncher" android:exported="true" android:enabled="false"
+            android:screenOrientation="portrait" android:icon="@drawable/icon_classic_dark">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
