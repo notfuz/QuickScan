@@ -7,6 +7,8 @@
         android:label="QuickScan"
         android:icon="@drawable/icon"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
         <!-- Launcher entries. MainActivity carries the original icon and is enabled from the start. The two below

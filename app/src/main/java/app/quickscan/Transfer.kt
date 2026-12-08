@@ -31,15 +31,84 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
 import java.net.URL
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
-data class Pc(val host: String, val port: Int, val token: String, val name: String)
+/** [fingerprint] is the SHA-256 of the PC's certificate. Blank means an older PC app that only speaks plain HTTP. */
+data class Pc(val host: String, val port: Int, val token: String, val name: String, val fingerprint: String = "")
 data class Remote(val id: String, val name: String, val size: Long)
+
+fun fingerprintOf(cert: X509Certificate): String =
+    MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+
+/**
+ * Trusts one certificate only: the one whose fingerprint was pinned when the PC was paired (from the pairing QR
+ * code, or checked by eye). Nothing else is accepted, whoever signed it, so someone else on the Wi-Fi cannot
+ * pose as the PC. The usual host name check is skipped because the pin already identifies the server.
+ */
+private class PinnedTrust(private val pin: String) : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+        throw CertificateException("client certificates are not used")
+    }
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        val leaf = chain.firstOrNull() ?: throw CertificateException("no certificate")
+        if (!MessageDigest.isEqual(fingerprintOf(leaf).toByteArray(), pin.lowercase().toByteArray())) {
+            throw CertificateException("This is not the computer you paired with")
+        }
+    }
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
 
 /** Talks to QuickScan for Desktop over the local network. Every call blocks, so use it off the main thread. */
 object Net {
-    private fun open(host: String, port: Int, path: String, method: String, token: String?): HttpURLConnection {
-        val c = URL("http://$host:$port$path").openConnection() as HttpURLConnection
+    private val factories = HashMap<String, SSLSocketFactory>()
+
+    private fun factoryFor(pin: String): SSLSocketFactory = synchronized(factories) {
+        factories.getOrPut(pin) {
+            SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(PinnedTrust(pin)), null) }.socketFactory
+        }
+    }
+
+    /**
+     * Connects to a PC over TLS without trusting it yet and returns its certificate fingerprint, or null when it
+     * does not speak TLS (an older PC app). Used when pairing by hand, so the person can compare the fingerprint
+     * with the one on the PC's screen before anything secret is sent.
+     */
+    fun probe(host: String, port: Int): String? = runCatching {
+        var seen: String? = null
+        val look = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) { seen = fingerprintOf(chain[0]) }
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(look), null) }
+        (ctx.socketFactory.createSocket() as SSLSocket).use { s ->
+            s.connect(InetSocketAddress(host, port), 4000)
+            s.soTimeout = 4000
+            s.startHandshake()
+        }
+        seen
+    }.getOrNull()
+
+    private fun open(host: String, port: Int, path: String, method: String, token: String?, fingerprint: String = ""): HttpURLConnection {
+        val secure = fingerprint.isNotBlank()
+        val c = URL((if (secure) "https" else "http") + "://$host:$port$path").openConnection() as HttpURLConnection
+        if (c is HttpsURLConnection) {
+            c.sslSocketFactory = factoryFor(fingerprint)
+            c.hostnameVerifier = HostnameVerifier { _, _ -> true }
+        }
         c.requestMethod = method
         c.connectTimeout = 4000
         c.readTimeout = 20000
@@ -61,27 +130,27 @@ object Net {
         return text
     }
 
-    fun pair(host: String, port: Int, code: String, device: String): Pc {
-        val c = open(host, port, "/api/pair", "POST", null)
+    fun pair(host: String, port: Int, code: String, device: String, fingerprint: String = ""): Pc {
+        val c = open(host, port, "/api/pair", "POST", null, fingerprint)
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.outputStream.use { it.write(JSONObject().put("code", code).put("device", device).toString().toByteArray()) }
             val hello = JSONObject(c.checked())
-            return Pc(host, port, hello.getString("token"), hello.optString("name", host))
+            return Pc(host, port, hello.getString("token"), hello.optString("name", host), fingerprint)
         } finally {
             c.disconnect()
         }
     }
 
     fun ping(pc: Pc): Boolean {
-        val c = open(pc.host, pc.port, "/api/ping", "GET", pc.token)
+        val c = open(pc.host, pc.port, "/api/ping", "GET", pc.token, pc.fingerprint)
         return try { c.responseCode == 200 } finally { c.disconnect() }
     }
 
     /** Tells the PC how many scans are waiting and returns its answer: "on", "off" or "ask". */
     fun syncStatus(pc: Pc, pending: Int): String {
-        val c = open(pc.host, pc.port, "/api/sync", "POST", pc.token)
+        val c = open(pc.host, pc.port, "/api/sync", "POST", pc.token, pc.fingerprint)
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
@@ -93,7 +162,7 @@ object Net {
     }
 
     fun upload(pc: Pc, name: String, input: InputStream, sync: Boolean = false) {
-        val c = open(pc.host, pc.port, "/api/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8") + if (sync) "&sync=1" else "", "POST", pc.token)
+        val c = open(pc.host, pc.port, "/api/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8") + if (sync) "&sync=1" else "", "POST", pc.token, pc.fingerprint)
         try {
             c.doOutput = true
             c.setChunkedStreamingMode(64 * 1024)
@@ -106,7 +175,7 @@ object Net {
     }
 
     fun outbox(pc: Pc): List<Remote> {
-        val c = open(pc.host, pc.port, "/api/outbox", "GET", pc.token)
+        val c = open(pc.host, pc.port, "/api/outbox", "GET", pc.token, pc.fingerprint)
         try {
             val files = JSONObject(c.checked()).getJSONArray("files")
             return List(files.length()) { i -> files.getJSONObject(i).let { Remote(it.getString("id"), it.getString("name"), it.optLong("size")) } }
@@ -116,7 +185,7 @@ object Net {
     }
 
     fun download(pc: Pc, id: String, target: File) {
-        val c = open(pc.host, pc.port, "/api/file/$id", "GET", pc.token)
+        val c = open(pc.host, pc.port, "/api/file/$id", "GET", pc.token, pc.fingerprint)
         try {
             if (c.responseCode != 200) error("download failed (${c.responseCode})")
             c.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
@@ -126,7 +195,7 @@ object Net {
     }
 
     fun ack(pc: Pc, id: String) {
-        val c = open(pc.host, pc.port, "/api/ack/$id", "POST", pc.token)
+        val c = open(pc.host, pc.port, "/api/ack/$id", "POST", pc.token, pc.fingerprint)
         try { c.checked() } finally { c.disconnect() }
     }
 }
@@ -150,7 +219,7 @@ class PcSession(private val context: Context) {
         val token = prefs.getString("token", null) ?: return null
         // A pairing made before catch-up existed only syncs scans made from now on.
         if (!prefs.contains("pairedAt")) prefs.edit().putLong("pairedAt", System.currentTimeMillis()).apply()
-        return Pc(host, prefs.getInt("port", 47653), token, prefs.getString("name", host).orEmpty())
+        return Pc(host, prefs.getInt("port", 47653), token, prefs.getString("name", host).orEmpty(), prefs.getString("fp", "").orEmpty())
     }
 
     fun note(message: String) {
@@ -165,9 +234,9 @@ class PcSession(private val context: Context) {
         note("Disconnected")
     }
 
-    suspend fun pair(host: String, port: Int, code: String): String = withContext(Dispatchers.IO) {
-        val found = Net.pair(host, port, code.trim(), Build.MODEL ?: "Android phone")
-        prefs.edit().putLong("pairedAt", System.currentTimeMillis()).putStringSet("synced", emptySet()).putString("host", found.host).putInt("port", found.port).putString("token", found.token).putString("name", found.name).apply()
+    suspend fun pair(host: String, port: Int, code: String, fingerprint: String = ""): String = withContext(Dispatchers.IO) {
+        val found = Net.pair(host, port, code.trim(), Build.MODEL ?: "Android phone", fingerprint)
+        prefs.edit().putLong("pairedAt", System.currentTimeMillis()).putStringSet("synced", emptySet()).putString("host", found.host).putInt("port", found.port).putString("token", found.token).putString("name", found.name).putString("fp", found.fingerprint).apply()
         pc = found
         online = true
         note("Connected to ${found.name}")
@@ -363,7 +432,7 @@ fun TransferScreen(
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Connect to your PC", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                Text("Install QuickScan for Desktop, open its Transfer page and choose Show pairing code. Both devices need to be on the same Wi-Fi.")
+                                Text("Install QuickScan for Desktop, open its Transfer page and choose Show pairing code. Both devices need to be on the same Wi-Fi. Scanning the code is the safest way: it also locks the connection to your computer.")
                                 GradientButton("Scan pairing code", onScanCode, Modifier.fillMaxWidth())
                             }
                         }
@@ -393,6 +462,12 @@ fun TransferScreen(
                                         false -> "Not reachable. Check that the PC is on, QuickScan is open and you are on the same Wi-Fi."
                                         null -> "Checking..."
                                     }
+                                )
+                                Text(
+                                    if (pc.fingerprint.isNotBlank()) "Encrypted, and locked to this computer."
+                                    else "Not encrypted. Update QuickScan on your PC and this phone, then disconnect and pair again.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
                                 )
                                 GradientButton("Send a scan", { picked = emptySet(); choosing = true }, Modifier.fillMaxWidth())
                                 OutlinedButton({ picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Send other files") }

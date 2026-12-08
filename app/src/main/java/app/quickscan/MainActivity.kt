@@ -45,6 +45,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** A typed-in pairing waiting for the person's confirmation. A blank fingerprint means the PC cannot encrypt. */
+class PairCheck(val host: String, val port: Int, val code: String, val fingerprint: String)
+
 open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -241,10 +244,14 @@ fun App(activity: ComponentActivity) {
         }
     }
 
-    fun pairWith(host: String, port: Int, code: String) {
+    // Set while a typed-in pairing waits for the person to compare the PC's fingerprint (or accept no encryption).
+    var pairCheck by remember { mutableStateOf<PairCheck?>(null) }
+
+    /** [fingerprint] is blank only for a PC running an older QuickScan that cannot encrypt. */
+    fun pairWith(host: String, port: Int, code: String, fingerprint: String = "") {
         scope.launch {
             try {
-                toast("Connected to " + session.pair(host, port, code))
+                toast("Connected to " + session.pair(host, port, code, fingerprint))
                 transfer = true
             } catch (e: CancellationException) {
                 throw e
@@ -295,15 +302,45 @@ fun App(activity: ComponentActivity) {
         val port = uri.getQueryParameter("p")?.toIntOrNull()
         val code = uri.getQueryParameter("c").orEmpty()
         val name = uri.getQueryParameter("n") ?: host
-        val valid = port != null && code.length == 6 && Regex("[A-Za-z0-9.-]{1,100}").matches(host)
+        val pin = uri.getQueryParameter("f").orEmpty().lowercase()
+        val valid = port != null && code.length == 6 && Regex("[A-Za-z0-9.-]{1,100}").matches(host) &&
+            (pin.isEmpty() || Regex("[a-f0-9]{64}").matches(pin))
         AlertDialog(
             onDismissRequest = { pendingPair = null },
             title = { Text(if (valid) "Connect to $name?" else "Not a QuickScan code") },
-            text = { Text(if (valid) "Only connect if you started pairing on your own computer. Address: $host" else "That code could not be used.") },
+            text = {
+                Text(
+                    when {
+                        !valid -> "That code could not be used."
+                        pin.isNotEmpty() -> "Only connect if you started pairing on your own computer. Address: $host. The connection will be encrypted and locked to that computer."
+                        else -> "Only connect if you started pairing on your own computer. Address: $host. That computer runs an older QuickScan that cannot encrypt, so anyone on this Wi-Fi could read what you send. Update QuickScan on the PC to fix that."
+                    },
+                )
+            },
             confirmButton = {
-                TextButton({ pendingPair = null; if (valid) pairWith(host, port!!, code) }) { Text(if (valid) "Connect" else "OK") }
+                TextButton({ pendingPair = null; if (valid) pairWith(host, port!!, code, pin) }) { Text(if (valid) "Connect" else "OK") }
             },
             dismissButton = if (valid) ({ TextButton({ pendingPair = null }) { Text("Cancel") } }) else null,
+        )
+    }
+    pairCheck?.let { check ->
+        val shown = check.fingerprint.take(16).uppercase().chunked(4).joinToString("-")
+        AlertDialog(
+            onDismissRequest = { pairCheck = null },
+            title = { Text(if (check.fingerprint.isNotEmpty()) "Check the fingerprint" else "Not encrypted") },
+            text = {
+                Text(
+                    if (check.fingerprint.isNotEmpty()) "Your PC should show this same fingerprint under its pairing code:\n\n$shown\n\nOnly connect if they match exactly."
+                    else "This computer could not set up an encrypted connection. It probably runs an older QuickScan. You can still connect, but anyone on this Wi-Fi could read what you send. Update QuickScan on the PC to fix that.",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    pairCheck = null
+                    pairWith(check.host, check.port, check.code, check.fingerprint)
+                }) { Text(if (check.fingerprint.isNotEmpty()) "They match" else "Connect anyway") }
+            },
+            dismissButton = { TextButton({ pairCheck = null }) { Text("Cancel") } },
         )
     }
     if (deleting) {
@@ -354,7 +391,12 @@ fun App(activity: ComponentActivity) {
             activity, session, scans,
             onBack = { transfer = false },
             onScanCode = { startCamera(Mode.CODE) },
-            onPairManual = { host, port, code -> pairWith(host, port, code) },
+            onPairManual = { host, port, code ->
+                scope.launch {
+                    val seen = withContext(Dispatchers.IO) { Net.probe(host, port) }
+                    pairCheck = PairCheck(host, port, code, seen.orEmpty())
+                }
+            },
         )
         return
     }

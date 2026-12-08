@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The paired computer's access token must not travel into backups or to a new phone. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="pc.xml" />
+</full-backup-content>
