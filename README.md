@@ -4,7 +4,7 @@
 
 # QuickScan
 
-**A fast, private document scanner for Android.**
+**A fast, private document scanner for Mobile.**
 
 No ads, no accounts, no subscriptions. Scan, read, convert and sign documents entirely on your phone.
 
