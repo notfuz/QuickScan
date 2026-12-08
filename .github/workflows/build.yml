@@ -36,10 +36,10 @@ jobs:
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           export VERSION_NAME="${GITHUB_REF_NAME#v}"
           gradle assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "QuickScan-$GITHUB_REF_NAME.apk"
+          cp app/build/outputs/apk/release/app-release.apk QuickScan-Android.apk
 
       - name: Publish release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "QuickScan-$GITHUB_REF_NAME.apk" --title "QuickScan $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" QuickScan-Android.apk --title "QuickScan $GITHUB_REF_NAME" --generate-notes
