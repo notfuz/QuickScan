@@ -4,7 +4,7 @@
 
 # QuickScan
 
-**A fast, private document scanner for Mobile.**
+**A fast, private document scanner for Android.**
 
 No ads, no accounts, no subscriptions. Scan, read, convert and sign documents entirely on your phone.
 
@@ -16,6 +16,9 @@ No ads, no accounts, no subscriptions. Scan, read, convert and sign documents en
 <br>
 
 *An independent, open scanner app built for speed and privacy.*
+
+**Platforms:** Android now, with [Windows, Linux and Mac](https://github.com/notfuz/QuickScan-Desktop) apps available. An iPhone and iPad version is planned.
+
 
 </div>
 
@@ -36,7 +39,9 @@ QuickScan covers the everyday scanning jobs without selling your attention or yo
 | **Signatures** | Draw once, then place and resize it on any page. |
 | **Export** | PDF, JPG, PNG, plain text and Word (.docx) through the share menu. |
 | **Import** | Bring in images and PDFs from your gallery or files. |
-| **Light and dark mode** | Follows your system setting. |
+| **Themes** | Choose Night (dark, with a monospace look) or Classic (light or dark) the first time you open the app. Change it any time in Settings. The app icon changes to match. |
+| **Update notices** | Tells you when a new version is out and links to the download. Never downloads or installs anything by itself. |
+| **Computer transfer** | Pair with QuickScan for Desktop and send files both ways over your Wi-Fi, encrypted and tied to your computer. |
 
 ---
 
@@ -80,6 +85,10 @@ Open the menu at the top right of the camera screen.
 
 Requires Android 7.0 or newer on an ARM device.
 
+**Updating.** QuickScan checks GitHub Releases now and then and shows a banner when a newer version exists. Download the new APK and install it over the old one. Your scans are kept.
+
+**iPhone and iPad.** An Apple version is planned. There is no date yet.
+
 ---
 
 ## Tips for Good Scans
@@ -92,7 +101,7 @@ Requires Android 7.0 or newer on an ARM device.
 
 ## Privacy
 
-Everything happens on your device. Scans and recognised text are stored in the app's private storage and are never uploaded to any server. The only network use is the optional Computer feature, which talks directly to QuickScan for Desktop on your own Wi-Fi (unencrypted, so pair only on networks you trust). QuickScan has no ads, no analytics and no account system.
+Everything happens on your device. Scans and recognised text are stored in the app's private storage and are never uploaded to any server. The only network use is the optional Computer feature, which talks directly to QuickScan for Desktop on your own Wi-Fi. Connections are encrypted, and your phone remembers the computer's fingerprint and refuses to talk to anything else. Older Desktop versions that do not support encryption still work for now, and the app marks them as not encrypted. The update notice contacts GitHub to look for a newer version and sends nothing about you. QuickScan has no ads, no analytics and no account system.
 
 Uninstalling the app can delete your scans, so export anything important first.
 
@@ -115,9 +124,9 @@ You can also open the project in Android Studio and press Run.
 Releases are built by GitHub Actions.
 
 1. Add the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` once.
-2. Push a version tag such as `v1.5.0`.
+2. Push a version tag such as `v1.8.2`.
 
-The signed APK is published under Releases. Never commit the keystore or its password.
+The signed APK is published under Releases as `QuickScan-Android.apk`, so the download link on the website never changes. Never commit the keystore or its password.
 
 ---
 
