@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -226,11 +227,13 @@ fun Main(
                         }
                     }
                     val results = scans.filter { it.name.contains(query, true) || it.text.contains(query, true) }
+                    val updates = LocalUpdates.current
                     LazyColumn(contentPadding = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (query.isNotBlank()) {
                             item { SectionTitle("Results (${results.size})") }
                             items(results, key = { it.dir.name }) { row(it) }
                         } else {
+                            if (updates?.banner != null) item { UpdateBanner() }
                             item {
                                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
                                     Tile(Glyph.CAMERA, "Smart Scan") { onTool(ToolId.SMART) }
@@ -317,6 +320,41 @@ private fun MoreTab(scans: List<Scan>, computer: String, onComputer: () -> Unit)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text("Computer", fontWeight = FontWeight.Bold)
                     Text(computer, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        val updates = LocalUpdates.current
+        if (updates != null) {
+            val scope = rememberCoroutineScope()
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Updates", fontWeight = FontWeight.Bold)
+                    Text(
+                        updates.latest?.let { "QuickScan ${it.version} is available. You have ${updates.current}." } ?: "You have QuickScan ${updates.current}.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton({
+                            scope.launch {
+                                val message = when (updates.check(true)) {
+                                    CheckResult.AVAILABLE -> "A newer version is available"
+                                    CheckResult.UP_TO_DATE -> "You have the latest version"
+                                    CheckResult.FAILED -> "Could not reach GitHub. Try again later."
+                                    CheckResult.SKIPPED -> null
+                                }
+                                if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                        }, enabled = !updates.checking) { Text(if (updates.checking) "Checking..." else "Check now") }
+                        if (updates.latest != null) GradientButton("View release", { updates.open(context) }, compact = true)
+                    }
+                    Row(Modifier.fillMaxWidth().clickable { updates.setAuto(!updates.auto) }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Check automatically", Modifier.weight(1f))
+                        Switch(updates.auto, { updates.setAuto(it) })
+                    }
+                    Text(
+                        "Only asks GitHub for the latest release number. Nothing is downloaded or installed for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

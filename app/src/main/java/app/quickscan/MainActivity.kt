@@ -53,8 +53,11 @@ open class MainActivity : ComponentActivity() {
             var look by remember { mutableStateOf(LookStore.load(activity)) }
             // 0 = closed, 1 = first-run picker (no cancel), 2 = opened from More (can cancel)
             var picker by remember { mutableIntStateOf(if (LookStore.chosen(activity)) 0 else 1) }
+            val updates = remember { UpdateState(activity.applicationContext) }
+            // Looks for a newer GitHub release once per launch (at most every 12 hours). Offline or errors are silent.
+            LaunchedEffect(Unit) { updates.check(false) }
             QuickScanTheme(look) {
-                CompositionLocalProvider(LocalOpenThemes provides { picker = 2 }) {
+                CompositionLocalProvider(LocalOpenThemes provides { picker = 2 }, LocalUpdates provides updates) {
                     Box(Modifier.fillMaxSize()) {
                         App(activity)
                         if (picker != 0) {
